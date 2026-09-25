@@ -282,6 +282,11 @@ class SqlTelegramFarm extends utils.Adapter {
 			this.sendTextToUser(user, 'prepareRequest: this.docRec is not available');
 			return;
 		}
+		if (!this.backup) {
+			this.sendTextToUser(user, 'prepareRequest: this.backup is not available');
+			return;
+		}
+
 		console.log(this.config.telegram.users);
 		let userExists = false;
 		let userAdmin = false;
@@ -1113,7 +1118,7 @@ class SqlTelegramFarm extends utils.Adapter {
 					MENU.MASTER_DATA.ACCOUNT.EDIT.STATE._text + userCache[MENU.MASTER_DATA.ACCOUNT.EDIT.STATE._],
 				]);
 
-				keyboard.push([MENU.SPECIALS.SAVE, MENU.SPECIALS.ABORT]);
+				keyboard.push([MENU.SPECIALS.ABORT, MENU.SPECIALS.SAVE]);
 
 				break;
 
