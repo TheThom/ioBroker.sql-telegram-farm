@@ -127,7 +127,11 @@
 			"type": "free",
 			"license": "MIT"
 		},
-		"webExtension": "www/index.html",
+		"localLinks": {
+			"_default": {
+				"link": "%web_protocol%://%ip%:%web_port%/sql-telegram-farm/index.html"
+			}
+		},
 		"platform": "Javascript/Node.js",
 		"icon": "sql-telegram-farm.png",
 		"enabled": true,
