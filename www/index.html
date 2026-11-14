@@ -2,61 +2,48 @@
 <html lang="de">
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Mein Adapter Web UI</title>
-
-		<!-- Diese Skripte stellt der ioBroker.web Adapter automatisch bereit -->
-		<script type="text/javascript" src="/_socket/info.js"></script>
-		<script type="text/javascript" src="../../lib/js/socket.io.js"></script>
-
-		<style>
-			body {
-				font-family: Arial, sans-serif;
-				background-color: #f4f4f9;
-				color: #333;
-				display: flex;
-				justify-content: center;
-				align-items: center;
-				height: 100vh;
-				margin: 0;
-			}
-			.container {
-				text-align: center;
-				background: white;
-				padding: 30px;
-				border-radius: 12px;
-				box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-			}
-			h1 {
-				color: #3399cc;
-			}
-			.status {
-				font-weight: bold;
-				color: red;
-			}
-		</style>
+		<title>Adapter Web-Steuerung</title>
 	</head>
 	<body>
-		<div class="container">
-			<h1>Hello World! 👋</h1>
-			<p>Dies ist die eigene Webpage deines ioBroker-Adapters.</p>
-			<p>Verbindungsstatus: <span id="connection-status" class="status">Verbinde...</span></p>
-		</div>
+		<h2>Backend-Aktion auslösen</h2>
+
+		<!-- Input und Button -->
+		<input type="text" id="mein-input" value="Test-Daten" />
+		<button id="mein-button">Berechnung starten</button>
+
+		<!-- Das Textfeld für das Ergebnis -->
+		<h3>Ergebnis vom Adapter:</h3>
+		<textarea id="ergebnis-feld" rows="4" cols="50" readonly>Noch kein Klick...</textarea>
 
 		<script>
-			// Verbindung zum ioBroker Web-Socket aufbauen
-			const socket = io.connect();
-			const statusElement = document.getElementById('connection-status');
+			document.getElementById('mein-button').addEventListener('click', async () => {
+				const inputWert = document.getElementById('mein-input').value;
+				const ergebnisFeld = document.getElementById('ergebnis-feld');
 
-			socket.on('connect', () => {
-				statusElement.innerText = 'Verbunden mit ioBroker! 🎉';
-				statusElement.style.color = 'green';
-				console.log('Erfolgreich mit dem ioBroker-Web-Socket verbunden.');
-			});
+				ergebnisFeld.value = 'Lade...';
 
-			socket.on('disconnect', () => {
-				statusElement.innerText = 'Getrennt';
-				statusElement.style.color = 'red';
+				try {
+					// Ermittelt automatisch den Pfad (z.B. /mein-adapter.0/api/berechne?wert=...)
+					// Das funktioniert, weil die Seite im www-Ordner des exakt gleichen Adapters liegt
+					const pathArray = window.location.pathname.split('/');
+					const adapterNamespace = pathArray[1]; // Liefert 'mein-adapter.0'
+
+					// Ruft jetzt exakt /sql-telegram-farm/api/berechne auf
+					const response = await fetch(
+						'/sql-telegram-farm/api/berechne?wert=' + encodeURIComponent(inputWert),
+					);
+					const data = await response.json();
+
+					if (data.success) {
+						// Ergebnis im Textfeld anzeigen
+						ergebnisFeld.value = data.result;
+					} else {
+						ergebnisFeld.value = 'Fehler im Backend.';
+					}
+				} catch (error) {
+					console.error('Fetch-Fehler:', error);
+					ergebnisFeld.value = 'Verbindungsfehler zum ioBroker Web-Adapter.';
+				}
 			});
 		</script>
 	</body>

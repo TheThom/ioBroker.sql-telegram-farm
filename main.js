@@ -29,9 +29,12 @@ const fs = require('fs');
 const mySql = require('./lib/mySql');
 const docRec = require('./lib/documentRecognition');
 const backup = require('./lib/backup');
+const web = require('./lib/web');
 const MENU = require('./lib/menu.json');
+const MENU_DYNAMIC = require('./lib/menuDynamic.json');
 const MYSQL = require('./lib/mySql.json');
 const FOLDER = require('./lib/folder.json');
+const { exit } = require('process');
 
 class SqlTelegramFarm extends utils.Adapter {
 	/**
@@ -50,6 +53,7 @@ class SqlTelegramFarm extends utils.Adapter {
 		this.sql = null;
 		this.docRec = null;
 		this.backup = null;
+		this.web = null;
 	}
 
 	/**
@@ -330,8 +334,85 @@ class SqlTelegramFarm extends utils.Adapter {
 			userMenuTemp = MENU._;
 			userCache = emtyUserCache;
 		}
-		const userMenu = userMenuTemp;
+		const userMenu = getMenu(user, userMenuTemp);
 
+		let keyboard = [];
+		const text = [' '];
+
+		if ('clear-cache' in userMenu) {
+			userCache = emtyUserCache;
+		}
+
+		if ('title' in userMenu) {
+			text.push(await dynamicTextToString(user, userMenu.title, userCache));
+		}
+
+		if ('buttons' in userMenu) {
+			for (const row of userMenu.buttons) {
+				const keyboardRow = [];
+				if (Array.isArray(row)) {
+					for (const button of row) {
+						if ('text' in button) {
+							keyboardRow.push(await dynamicTextToString(user, button.text, userCache));
+						} else {
+							await this.sendTextToUser(
+								user,
+								'Fehler im Menü: ' + userMenuTemp + 'Kein "text" in button',
+							);
+						}
+					}
+				} else {
+					if ('text' in row) {
+						keyboardRow.push(await dynamicTextToString(user, row.text, userCache));
+					} else {
+						await this.sendTextToUser(user, 'Fehler im Menü: ' + userMenuTemp + 'Kein "text" in button');
+					}
+				}
+			}
+		}
+		//Find the new menu and get it as JSON
+
+		/*
+		for (const menu of userMenu.children) {
+			if (typeof menu.title === 'string') {
+				this.log.warn(JSON.stringify(menu));
+				
+				if (menu.title === command) {
+					if('new-url' in menu){
+						newUserMenu = findNodeInteractive(MENU_DYNAMIC, 'url', menu.url)
+					}
+					else if('url' in menu){
+						newUserMenu = menu
+					}
+					else{
+						this.log.error('Kein "url" oder "new-url" im Menü:"' + menu.title + '"');
+						return;
+					}
+				}
+			}
+		}
+		
+							text.push(newMenu.title);
+
+							newUserMenu = newMenu.url;
+							this.log.info(`MENU_DYNAMIC title: ${newMenu.title} - url: ${newMenu.url}`);
+							for (const child of newMenu.children) {
+								this.log.error(`Childs ${child.url}`);
+								if (typeof child.title === 'string') {
+									this.log.info(`MENU_DYNAMIC title: ${child.title}`);
+									keyboard.push([child.title]);
+								}
+							}
+
+							
+		this.sendKeyboardToUser(user, text, keyboard);
+		this.log.debug('users.' + user + '.menu: ' + newUserMenu);
+		await this.setState('users.' + user + '.menu', { val: newUserMenu, ack: true });
+		//console.warn(userCache);
+		//console.warn(JSON.stringify(userCache));
+		await this.setState('users.' + user + '.cache', { val: JSON.stringify(userCache), ack: true });
+
+		/*
 		switch (userMenu) {
 			case MENU._:
 				if (command == MENU.FIREWOOD._text) {
@@ -558,14 +639,30 @@ class SqlTelegramFarm extends utils.Adapter {
 
 			case MENU.DIALOG.DOCREC.FILE_NOTE._:
 			case MENU.DIALOG.DOCREC.TYPE._:
-			case MENU.DIALOG.DOCREC.CATEGORY._:
+			case MENU.DIALOG.DOCREC.CATEGORY._: {
 				if (command == MENU.SPECIALS.BACK) {
 					newUserMenu = MENU.DIALOG.DOCREC._;
 				} else if (validInput) {
-					userCache[userMenu] = command;
-					newUserMenu = MENU.DIALOG.DOCREC._;
+					switch (command) {
+						case MENU.MACHINES_CATEGORY.MACHINE.MAINTENACE._text:
+							userCache[MENU.MACHINES_CATEGORY.MACHINE._dialogReturnMenu] =
+								MENU.MACHINES_CATEGORY.MACHINE.MAINTENACE._;
+							userCache[MENU.MACHINES_CATEGORY.MACHINE.MAINTENACE._dialogReturnMenu] =
+								MENU.DIALOG.DOCREC._;
+							newUserMenu = MENU.MACHINES_CATEGORY._;
+							break;
+						case MENU.MACHINES_CATEGORY.MACHINE._text:
+							userCache[MENU.MACHINES_CATEGORY.MACHINE._dialogReturnMenu] = MENU.DIALOG.DOCREC._;
+							newUserMenu = MENU.MACHINES_CATEGORY._;
+							break;
+						default:
+							userCache[userMenu] = command;
+							newUserMenu = MENU.DIALOG.DOCREC._;
+							break;
+					}
 				}
 				break;
+			}
 			case MENU.DIALOG.DOCREC.FILE._:
 				if (command == MENU.SPECIALS.BACK) {
 					newUserMenu = MENU.DIALOG.DOCREC._;
@@ -780,7 +877,11 @@ class SqlTelegramFarm extends utils.Adapter {
 					newUserMenu = MENU.MACHINES_CATEGORY._;
 				} else if (validInput) {
 					userCache[MENU.MACHINES_CATEGORY.MACHINE._] = command;
-					newUserMenu = MENU.MACHINES_CATEGORY.MACHINE.ACTIONS_USE._;
+					if (userCache[MENU.MACHINES_CATEGORY.MACHINE._dialogReturnMenu]) {
+						newUserMenu = userCache[MENU.MACHINES_CATEGORY.MACHINE._dialogReturnMenu];
+					} else {
+						newUserMenu = MENU.MACHINES_CATEGORY.MACHINE.ACTIONS_USE._;
+					}
 				}
 				break;
 			case MENU.MACHINES_CATEGORY.MACHINE.ACTIONS_USE._:
@@ -953,7 +1054,11 @@ class SqlTelegramFarm extends utils.Adapter {
 					this.sendMenuToUser(user, MENU._);
 				}
 				break;
+
 		}
+				*/
+
+		/*
 		if (newUserMenu) {
 			this.sendMenuToUser(user, newUserMenu, userCache);
 		} else {
@@ -982,6 +1087,7 @@ class SqlTelegramFarm extends utils.Adapter {
 		//console.warn(userCache);
 		//console.warn(JSON.stringify(userCache));
 		await this.setState('users.' + user + '.cache', { val: JSON.stringify(userCache), ack: true });
+		*/
 	}
 
 	async sendMenuToUser(user, menu, userCache) {
@@ -1694,6 +1800,42 @@ class SqlTelegramFarm extends utils.Adapter {
 	// 		}
 	// 	}
 	// }
+
+	async getMenu(user, target) {
+		if (target in MENU_DYNAMIC) {
+			return MENU_DYNAMIC[target];
+		} else {
+			this.log.error('findMenu: target "' + target + '" not found in MENU_DYNAMIC');
+			await this.sendTextToUser(user, 'findMenu: target "' + target + '" not found in MENU_DYNAMIC');
+			return null;
+		}
+	}
+
+	async dynamicTextToString(user, text, cache) {
+		const returnString = '';
+		for (const item in text) {
+			if (Array.isArray(item)) {
+				for (const subItem in item) {
+					if ('string' in subItem) {
+						returnString += subItem;
+					} else if ('cache' in subItem) {
+						if (subItem.cache in cache) {
+							returnString += cache[subItem.cache];
+						} else {
+							this.log.error('dynamicTextToString: cache "' + subItem.cache + '" not found in cache');
+							await this.sendTextToUser(
+								user,
+								'dynamicTextToString: cache "' + subItem.cache + '" not found in cache',
+							);
+						}
+					}
+				}
+			} else {
+				returnString += item;
+			}
+		}
+		return returnString;
+	}
 	async sendTextToUser(user, text) {
 		let displayText = '';
 		if (!user) {
@@ -1864,6 +2006,41 @@ class SqlTelegramFarm extends utils.Adapter {
 		const files = await this.getFiles(user, filePath);
 		return Object.keys(files ? files : '').length;
 	}
+
+	/**
+	 * DIESE FUNKTION WIRD DIREKT VON DER LIB/WEB.JS AUFGERUFEN
+	 *
+	 * @param {string} parameter Der Wert, den der User im Textfeld eingegeben hat
+	 * @param {function} callback Die Rückgabetext-Funktion an die Web-Extension
+	 */
+	async verarbeiteWebKlick(parameter, callback) {
+		this.log.info(`Webseite hat die API getriggert. Übergebener Wert: "${parameter}"`);
+
+		try {
+			// 1. Hier passiert deine eigentliche Logik im Backend.
+			// Du kannst Daten berechnen, andere Geräte steuern oder APIs abfragen.
+			const zeitstempel = new Date().toLocaleTimeString('de-DE');
+
+			let verarbeiteterText = '';
+			if (parameter.trim() === '') {
+				verarbeiteterText = `[${zeitstempel}] Du hast ein leeres Feld abgeschickt!`;
+			} else {
+				verarbeiteterText = `[${zeitstempel}] Backend-Erfolg! Du hast gesendet: "${parameter.toUpperCase()}"`;
+			}
+
+			// 2. Optional: Das Ergebnis zusätzlich in einem ioBroker-Datenpunkt speichern
+			await this.setStateAsync('letztesErgebnis', { val: verarbeiteterText, ack: true });
+
+			// 3. WICHTIG: Das Ergebnis an den Callback übergeben.
+			// Die lib/web.js empfängt dies und sendet es als JSON an den Browser zurück.
+			callback(verarbeiteterText);
+		} catch (error) {
+			this.log.error(`Fehler bei verarbeiteWebKlick: ${error.message}`);
+			callback('Fehler bei der internen Verarbeitung im Adapter-Backend.');
+		}
+	}
+
+	// #endregion
 }
 
 function createDateMod(yearMod, monthMod, dayMod) {

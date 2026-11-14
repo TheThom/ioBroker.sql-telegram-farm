@@ -132,6 +132,7 @@
 				"link": "%web_protocol%://%ip%:%web_port%/sql-telegram-farm/index.html"
 			}
 		},
+		"webExtension": "lib/web.js",
 		"platform": "Javascript/Node.js",
 		"icon": "sql-telegram-farm.png",
 		"enabled": true,
@@ -178,7 +179,7 @@
 		},
 		"ai": {
 			"apiKey": "",
-			"model": "gemini-2.5-pro"
+			"model": "gemini-3.8-flash"
 		},
 		"telegram": {
 			"instance": "1",
@@ -187,7 +188,8 @@
 		"machines": {
 			"maintenanceReminderInterval": 7,
 			"maintenanceReminderHour": ""
-		}
+		},
+		"webInstrance": "*"
 	},
 	"objects": [],
 	"instanceObjects": [

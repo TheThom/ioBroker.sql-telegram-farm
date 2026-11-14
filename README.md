@@ -181,6 +181,11 @@ table "Wood_datapoints" convert to "properties_enum"
 
 ### **WORK IN PROGRESS**
 
+- Web Page Hello World added
+- Fix: DocRec without items on the invoice
+- Fix: main.js this.backup == null
+- Fix: documentRecognicion: price=null
+
 ### 0.6.1 (2026-07-07)
 
 - Added gemini for document recognition - removed tresseract OCR
@@ -189,8 +194,6 @@ table "Wood_datapoints" convert to "properties_enum"
 - Added Backup Class
 - API-Key and Gemini Model can be selected by settings
 - Fix: safe docRec in files
-- Fix: DocRec without items on the invoice
-- Fix: main.js this.backup == null
 
 ### 0.5.1 (2025-12-27)
 

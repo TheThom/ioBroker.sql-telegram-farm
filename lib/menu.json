@@ -1,5 +1,5 @@
 {
-	"_": "menu",
+	"_": "/",
 	"_text": "Hauptmenü",
 	"_escape": "/",
 	"FIREWOOD": {
@@ -66,11 +66,14 @@
 		"_text": "Maschinen",
 		"MACHINE": {
 			"_": "machinesCategory.machine",
+			"_text": "Maschinen",
+			"_dialogReturnMenu": "machinesCategory.machine.dialogReturnMenu",
 			"ACTIONS_USE": {
 				"_": "machinesCategory.machine.actionsUse"
 			},
 			"HISTORY": { "_": "machinesCategory.machine.history", "_text": "Historie" },
 			"MAINTENACE": {
+				"_dialogReturnMenu": "machinesCategory.machine.maintenance.dialogReturnMenu",
 				"_": "machinesCategory.machine.maintenance",
 				"_text": "Wartung",
 				"_textNew": "Neue Wartung",
@@ -170,7 +173,11 @@
 			"CATEGORY": {
 				"_": "dialog.docRec.category",
 				"_text": "Kategorie:",
-				"NO_CATEGORY": "Keine Kategorie"
+				"NO_CATEGORY": "Keine Kategorie",
+				"ENTITY": {
+					"_": "dialog.docRec.category.entity",
+					"_text": "Entität"
+				}
 			},
 			"FILE_NOTE": {
 				"_": "dialog.docRec.note",

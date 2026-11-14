@@ -1,0 +1,183 @@
+{
+	"/": {
+		"title": "Hauptmenü",
+		"_escape": "/",
+		"clear-cache": true,
+		"buttons": [
+			{ "text": "Brennholz", "target": "/firewood" },
+			{ "text": "Maschinen", "target": "/machines" }
+		]
+	},
+	"/firewood": {
+		"buttons": [
+			{ "text": "Hauptmenü", "target": "/" },
+			{ "text": "Brennholz Status", "target": "/firewood", "function": "MYSQL.GET.FIREWOOD.STATUS" },
+			{ "text": "Neues Brennholz", "target": "/firewood/new" },
+			{ "text": "Brennholz bearbeiten", "target": "/firewood/edit" }
+		]
+	},
+	"/firewood/new": {
+		"dialog": "/firewood/new/number",
+		"target": "/firewood/new/amount"
+	},
+	"/firewood/new/amount": {
+		"dialog": "/firewood/amount",
+		"target": "/firewood/new/amountDetailed"
+	},
+	"/firewood/new/amountDetailed": {
+		"dialog": "/firewood/amountDetailed",
+		"target": "/firewood/new/type"
+	},
+	"/firewood/new/type": {
+		"dialog": "/firewood/type",
+		"target": "/firewood/new/date"
+	},
+	"/firewood/new/date": {
+		"dialog": "/firewood/date",
+		"target": "/firewood/new/location"
+	},
+	"/firewood/new/location": {
+		"dialog": "/firewood/location",
+		"target": "/firewood/new/notes"
+	},
+	"/firewood/new/notes": {
+		"dialog": "/firewood/notes",
+		"target": "/firewood/new/review"
+	},
+	"/firewood/new/review": {
+		"title": "Überprüfung - neues Brennholz",
+		"buttons": [
+			[
+				{
+					"text": [{ "string": "Nr.: ", "cache": "/firewood/number" }],
+					"target": "/firewood/new/number"
+				},
+				{
+					"text": [{ "string": "Art:", "cache": "/firewood/type" }],
+					"target": "/firewood/type"
+				}
+			],
+			{
+				"text": [{ "string": "Menge: " }, { "cache": "/firewood/amountDetailed" }, { "string": " [Ster]" }],
+				"target": "/firewood/new/notes"
+			},
+			{ "text": [{ "string": "Lagerort: " }, { "cache": "/firewood/location" }], "target": "/firewood/location" },
+			{ "text": [{ "string": "Notizen: " }, { "cache": "/firewood/notes" }], "target": "/firewood/notes" },
+			{ "text": [{ "string": "Datum: " }, { "cache": "/firewood/date" }], "target": "/firewood/date" },
+			{
+				"text": [{ "string": "Feuchtigkeit: " }, { "cache": "/firewood/humidity" }, { "string": " [%]" }],
+				"target": "/firewood/humidity"
+			},
+			[
+				{ "text": "Speichern", "target": "/firewood", "function": "MYSQL.SET.FIREWOOD.NEW.SAVE" },
+				{ "text": "Abbrechen", "target": "/firewood", "clear-cache": true }
+			]
+		]
+	},
+	"/firewood/edit": {
+		"title": "Welches Nummer wurde angebracht?",
+		"buttons": [{ "function": "MYSQL.GET.FIREWOOD.USED_NUMBERS" }, { "button": "back" }],
+		"target": "/firewood/edit/overview"
+	},
+	"/firewood/edit/overview": {
+		"title": "Brennholz Bearbeiten",
+		"buttons": [
+			[
+				{ "text": [{ "string": "Id: " }, { "cache": "/firewood/id" }], "target": "/firewood/edit/overview" },
+				{
+					"text": [{ "string": "Nr.: " }, { "cache": "/firewood/number" }],
+					"target": "/firewood/edit/overview"
+				},
+				{ "text": [{ "string": "Art:", "cache": "/firewood/type" }], "target": "/firewood/type" }
+			],
+			{
+				"text": [{ "string": "Menge: " }, { "cache": "/firewood/amountDetailed" }, { "string": " [Ster]" }],
+				"target": "/firewood/amount"
+			},
+			{ "text": [{ "string": "Lagerort: " }, { "cache": "/firewood/location" }], "target": "/firewood/location" },
+			{ "text": [{ "string": "Notizen: " }, { "cache": "/firewood/notes" }], "target": "/firewood/notes" },
+			{ "text": [{ "string": "Datum: " }, { "cache": "/firewood/date" }], "target": "/firewood/date" },
+			{
+				"text": [{ "string": "Feuchtigkeit: " }, { "cache": "/firewood/humidity" }, { "string": "%" }],
+				"target": "/firewood/humidity"
+			},
+			{ "text": "auflösen", "target": "/firewood/edit/delete" },
+
+			[
+				{ "text": "Speichern", "target": "/firewood", "function": "MYSQL.SET.FIREWOOD.EDIT.SAVE" },
+				{ "text": "Abbrechen", "target": "/firewood", "clear-cache": true }
+			]
+		]
+	},
+
+	"/firewood/new/number": {
+		"title": "Welche Nummer wurde angebracht?",
+		"buttons": [{ "function": "MYSQL.GET.FIREWOOD.UN_USED_NUMBERS" }, { "button": "back" }]
+	},
+	"/firewood/amount": {
+		"title": "Menge in Ster",
+		"buttons": [
+			{
+				"function": {
+					"generate-Number": { "start": "0", "end": 20, "step": 1, "pre": "", "post": "" },
+					"columns": 5
+				},
+				"validation": "uint"
+			},
+			{ "button": "back" }
+		]
+	},
+	"/firewood/amountDetailed": {
+		"title": "Detaillierte Menge in Ster",
+		"buttons": [
+			{
+				"function": {
+					"generate-Number": {
+						"start": "0",
+						"end": 75,
+						"step": 25,
+						"pre": { "cache": "/firewood/amount", "string": "." },
+						"post": ""
+					},
+					"columns": 2
+				},
+				"validation": "float"
+			},
+			{ "button": "back" }
+		]
+	},
+	"/firewood/type": {
+		"title": "Welche Holzart?",
+		"buttons": [
+			{
+				"function": "MYSQL.GET.FIREWOOD.VALID_TYPES",
+				"button": "back"
+			}
+		]
+	},
+	"/firewood/date": {
+		"title": "Wann wurde das Holz gemacht?",
+		"buttons": [{ "function": "SELECT_DATE" }, { "button": "back" }]
+	},
+	"/firewood/location": {
+		"title": "Wo wird das Holz gelagert?",
+		"buttons": [{ "function": "MYSQL.GET.FIREWOOD.VALID_LOCATIONS" }, { "button": "back" }]
+	},
+	"/firewood/notes": {
+		"title": "Notizen",
+		"buttons": [{ "function": "TEXT_INPUT" }, { "button": "back" }]
+	},
+	"/firewood/humidity": {
+		"title": "Wie hoch ist die Holzfeuchtigkeit?",
+		"buttons": [
+			{
+				"function": {
+					"generate-Number": { "start": "5", "end": 30, "step": 1, "pre": "", "post": "%" },
+					"columns": 5
+				},
+				"validation": "uint"
+			},
+			{ "button": "back" }
+		]
+	}
+}
