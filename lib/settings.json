@@ -1,0 +1,11 @@
+{
+	"buttons": {
+		"special": {
+			"back": { "text": "Zurück" },
+			"abort": { "text": "Abbruch" },
+			"mainMenu": { "text": "Hauptmenü" },
+			"save": { "text": "speichern" },
+			"skip": { "text": "überspringen" }
+		}
+	}
+}

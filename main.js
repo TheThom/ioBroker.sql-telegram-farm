@@ -32,9 +32,9 @@ const backup = require('./lib/backup');
 const web = require('./lib/web');
 const MENU = require('./lib/menu.json');
 const MENU_DYNAMIC = require('./lib/menuDynamic.json');
+const SETTINGS = require('./lib/settings.json');
 const MYSQL = require('./lib/mySql.json');
 const FOLDER = require('./lib/folder.json');
-const { exit } = require('process');
 
 class SqlTelegramFarm extends utils.Adapter {
 	/**
@@ -308,9 +308,10 @@ class SqlTelegramFarm extends utils.Adapter {
 		}
 
 		const userMenuState = await this.getStateAsync('users.' + user + '.menu');
-		let userMenuTemp = userMenuState ? String(userMenuState.val) : MENU._;
-		let newUserMenu = '';
-		const emtyUserCache = JSON.parse('{"emty": "true"}');
+		let userMenuKey = userMenuState ? String(userMenuState.val) : MENU._;
+		let newUserMenu = [];
+		let newUserMenuKey = '';
+		const emtyUserCache = JSON.parse('{"targets": []}');
 		const userCacheState = await this.getStateAsync('users.' + user + '.cache');
 		let userCache = emtyUserCache;
 		try {
@@ -320,56 +321,168 @@ class SqlTelegramFarm extends utils.Adapter {
 			this.log.error('prepareRequest: UserCache could not read user Cache ' + err);
 		}
 
-		this.log.debug('userMenu: "' + userMenuTemp + '" - userCache: "' + JSON.stringify(userCache) + '"');
-
-		const validateInput = await this.validateUserInput(user, userMenuTemp, command, userCache); //true, if the input e.g. number is in the correct format. MENU.SPECIAL is handled below.
+		this.log.debug('userMenu: "' + userMenuKey + '" - userCache: "' + JSON.stringify(userCache) + '"');
+		/*
+		const validateInput = await this.validateUserInput(user, userMenuKey, command, userCache); //true, if the input e.g. number is in the correct format. MENU.SPECIAL is handled below.
 		let validInput = false;
 		if (validateInput.substring(0, 1) != '!') {
 			validInput = true;
 			command = validateInput;
 		}
-
+*/
 		if (command == MENU._text || command == MENU._escape) {
 			//If Main Menu is called: Always go to main menu; It doesn't matter in which menu you are at the moment
-			userMenuTemp = MENU._;
+			userMenuKey = MENU._;
 			userCache = emtyUserCache;
+			newUserMenuKey = MENU._;
 		}
-		const userMenu = getMenu(user, userMenuTemp);
-
+		let userMenu = await this.getMenu(user, userMenuKey);
+		let validInput = false;
 		let keyboard = [];
-		const text = [' '];
+		const text = [];
 
-		if ('clear-cache' in userMenu) {
-			userCache = emtyUserCache;
-		}
+		let buttonClicked = [];
 
-		if ('title' in userMenu) {
-			text.push(await dynamicTextToString(user, userMenu.title, userCache));
-		}
+		this.log.warn('userMenu: ' + JSON.stringify(userMenu));
 
-		if ('buttons' in userMenu) {
-			for (const row of userMenu.buttons) {
-				const keyboardRow = [];
-				if (Array.isArray(row)) {
-					for (const button of row) {
-						if ('text' in button) {
-							keyboardRow.push(await dynamicTextToString(user, button.text, userCache));
-						} else {
-							await this.sendTextToUser(
-								user,
-								'Fehler im Menü: ' + userMenuTemp + 'Kein "text" in button',
-							);
-						}
-					}
+		// get the clicked button
+		for (const button of userMenu.buttons.flat()) {
+			if (!button || typeof button !== 'object') continue;
+
+			if ('text' in button) {
+				if (button.text === command) {
+					buttonClicked = button;
+					break;
+				}
+			} else if ('validate' in button) {
+				const validator = typeValidators[button.validate];
+				if (!validator) {
+					this.sendTextToUser('Validate user Input "${button.validate}" ist nicht definiert.');
+					return false;
+				}
+				if (validator(command)) {
+					buttonClicked = button;
+					userCache[userMenuKey] = command;
+					break;
 				} else {
-					if ('text' in row) {
-						keyboardRow.push(await dynamicTextToString(user, row.text, userCache));
-					} else {
-						await this.sendTextToUser(user, 'Fehler im Menü: ' + userMenuTemp + 'Kein "text" in button');
-					}
+					this.sendTextToUser(user, 'Ungültige Eingabe: "' + command + '"');
+					return;
+				}
+			} else if ('generate' in button) {
+				if (await this.generateNumbers(user, button, userCache).includes(command)) {
+					buttonClicked = button;
+					userCache[userMenuKey] = command;
+					break;
+				} else {
+					this.sendTextToUser(user, 'Ungültige Eingabe: "' + command + '"');
+					return;
 				}
 			}
 		}
+		if (!buttonClicked) {
+			await this.sendTextToUser(user, '"newUserMenu" konnte nicht erstellt werden - kein "button" definiert');
+			return;
+		}
+		this.log.warn('buttonClicked: ' + JSON.stringify(buttonClicked));
+
+		if ('target' in buttonClicked) {
+			newUserMenuKey = buttonClicked.target;
+		} else if (Array.isArray(userCache?.targets) && userCache?.targets.length > 0) {
+			newUserMenuKey = userCache.targets.shift();
+		}
+
+		if ('clear-cache' in buttonClicked) {
+			userCache = emtyUserCache;
+		}
+
+		newUserMenu = await this.getMenu(user, newUserMenuKey);
+		this.log.warn('newUserMenu: ' + newUserMenuKey + ':' + JSON.stringify(newUserMenu));
+
+		let attempts = 0;
+		const maxAttempts = 50; // Sicherheitslimit gegen Endlosschleifen
+
+		while (newUserMenu && typeof newUserMenu === 'object' && 'dialog' in newUserMenu) {
+			attempts++;
+			if (attempts > maxAttempts) {
+				this.sendTextToUser(user, 'dialog: Maximales Schleifenlimit erreicht.');
+				break;
+			}
+
+			if ('target' in newUserMenu) {
+				userCache.targets.push(newUserMenu.target);
+				this.log.warn(JSON.stringify(userCache));
+			} else {
+				this.sendTextToUser('Dialog: "' + newUserMenuKey + '" - kein "target" definiert');
+				newUserMenuKey = MENU._;
+			}
+			newUserMenuKey = newUserMenu.dialog;
+			this.log.warn('newUserMenuKey: ' + newUserMenuKey);
+			newUserMenu = await this.getMenu(user, newUserMenuKey);
+			this.log.warn('newUserMenu: ' + JSON.stringify(newUserMenu));
+		}
+
+		if (!newUserMenu || (Array.isArray(newUserMenu) && newUserMenu.length === 0)) {
+			await this.sendTextToUser(user, '"newUserMenu" konnte nicht definiert werden');
+			newUserMenuKey = MENU._;
+			newUserMenu = await this.getMenu(user, newUserMenuKey);
+		}
+		//Handle the new user Menu
+
+		if ('clear-cache' in newUserMenu) {
+			userCache = emtyUserCache;
+		}
+		if ('title' in newUserMenu) {
+			text.push(await this.dynamicTextToString(user, newUserMenu.title, userCache));
+		} else {
+			text.push('Kein "title" definiert. Menu: "' + newUserMenuKey + '"');
+		}
+
+		//show the new user Menu
+		if ('buttons' in newUserMenu) {
+			for (const buttonRow of newUserMenu.buttons) {
+				const keyboardRow = [];
+				const buttons = Array.isArray(buttonRow) ? buttonRow : buttonRow ? [buttonRow] : [];
+				for (const button of buttons) {
+					if ('special' in button) {
+						const specialButtonText = SETTINGS?.buttons?.special?.[button.special]?.text ?? 'undefined';
+						keyboardRow.push(specialButtonText);
+						if (specialButtonText == 'undefined') {
+							this.sendTextToUser(
+								user,
+								'Special buttons: Button: "' +
+									button.special +
+									'" ist in settings.json nicht definiert',
+							);
+						}
+					} else if ('text' in button) {
+						keyboardRow.push(await this.dynamicTextToString(user, button.text, userCache));
+					} else if ('get' in button) {
+						keyboardRow.push('get');
+					} else if ('generate' in button) {
+						keyboard = updateKeyboard(
+							keyboard,
+							await this.generateNumbers(user, button.generate, userCache),
+							button.columns ? button.columns : 1,
+						);
+						continue;
+					} else {
+						await this.sendTextToUser(
+							user,
+							'Fehler im Menü: "' + newUserMenuKey + '" Kein "special", "text" oder "get" in button',
+						);
+					}
+				}
+				keyboard.push(keyboardRow);
+			}
+		}
+
+		await this.sendKeyboardToUser(user, text, keyboard);
+
+		await this.setState('users.' + user + '.menu', { val: newUserMenuKey, ack: true });
+		//console.warn(userCache);
+		//console.warn(JSON.stringify(userCache));
+		await this.setState('users.' + user + '.cache', { val: JSON.stringify(userCache), ack: true });
+
 		//Find the new menu and get it as JSON
 
 		/*
@@ -1805,36 +1918,54 @@ class SqlTelegramFarm extends utils.Adapter {
 		if (target in MENU_DYNAMIC) {
 			return MENU_DYNAMIC[target];
 		} else {
-			this.log.error('findMenu: target "' + target + '" not found in MENU_DYNAMIC');
-			await this.sendTextToUser(user, 'findMenu: target "' + target + '" not found in MENU_DYNAMIC');
+			this.log.error('getMenu: target "' + target + '" not found in MENU_DYNAMIC');
+			await this.sendTextToUser(user, 'getMenu: target "' + target + '" not found in MENU_DYNAMIC');
 			return null;
 		}
 	}
 
 	async dynamicTextToString(user, text, cache) {
-		const returnString = '';
-		for (const item in text) {
-			if (Array.isArray(item)) {
-				for (const subItem in item) {
-					if ('string' in subItem) {
-						returnString += subItem;
-					} else if ('cache' in subItem) {
-						if (subItem.cache in cache) {
-							returnString += cache[subItem.cache];
-						} else {
-							this.log.error('dynamicTextToString: cache "' + subItem.cache + '" not found in cache');
-							await this.sendTextToUser(
-								user,
-								'dynamicTextToString: cache "' + subItem.cache + '" not found in cache',
-							);
-						}
-					}
+		let returnString = '';
+		if (typeof text === 'string') {
+			return text;
+		}
+		await this.sendTextToUser(user, 'item: ' + JSON.stringify(text));
+		if (!Array.isArray(text)) {
+			this.sendMenuToUser(
+				user,
+				'dynamicTextToString: Der Text ist kein array [] : "' + JSON.stringify(text) + '"',
+			);
+			return 'invalid array';
+		}
+		for (const item of text) {
+			if ('string' in item) {
+				returnString += item.string;
+			} else if ('cache' in item) {
+				if (item.cache in cache) {
+					returnString += cache[item.cache];
+				} else {
+					this.log.error('dynamicTextToString: cache "' + item.cache + '" not found in cache');
+					await this.sendTextToUser(
+						user,
+						'dynamicTextToString: cache "' + item.cache + '" not found in cache',
+					);
 				}
-			} else {
-				returnString += item;
 			}
 		}
 		return returnString;
+	}
+	async generateNumbers(user, obj, cache) {
+		const start = typeof obj?.start === 'number' && !Number.isNaN(obj.start) ? obj.start : 0;
+		const end = typeof obj?.end === 'number' && !Number.isNaN(obj.end) ? obj.end : 0;
+		const step = typeof obj?.step === 'number' && !Number.isNaN(obj.step) ? obj.step : 1;
+		const pre = await this.dynamicTextToString(user, obj.pre ? obj.pre : '', cache);
+		const post = await this.dynamicTextToString(user, obj.post ? obj.post : '', cache);
+
+		const arrValues = [];
+		for (let i = start; i <= end; i = i + step) {
+			arrValues.push(pre + i + post);
+		}
+		return arrValues;
 	}
 	async sendTextToUser(user, text) {
 		let displayText = '';
@@ -2094,6 +2225,25 @@ function isInt(value) {
 function isFloat(value) {
 	return !isNaN(value) && parseFloat(value) == value && !isNaN(parseFloat(value));
 }
+
+function updateKeyboard(keyboard, arrValues, columns) {
+	columns ||= 1;
+	const arrValuesLength = arrValues ? arrValues.length : 0;
+	let row = [];
+	let valuesCount = 0;
+
+	for (let rowCount = 0; rowCount < arrValuesLength / columns; rowCount++) {
+		row = [];
+		for (let columnCount = 0; columnCount < columns; columnCount++) {
+			if (arrValues.length > valuesCount) {
+				row[columnCount] = String(arrValues[valuesCount]);
+				valuesCount++;
+			}
+		}
+		keyboard.push(row);
+	}
+	return keyboard;
+}
 function generateKeyboard(arrValues, columns, menu) {
 	const arrKeyboard = new Array();
 	let arrTemp = [];
@@ -2125,6 +2275,7 @@ function generateKeyboard(arrValues, columns, menu) {
 	}
 	return arrKeyboard;
 }
+
 function generateNumberedChoiseKeyboard(start, end, step, pre, post, columns, menu) {
 	const arrValues = [];
 	for (let i = start; i <= end; i = i + step) {
@@ -2154,6 +2305,46 @@ function resetAccount(user, userCache) {
 	userCache[MENU.MASTER_DATA.ACCOUNT.EDIT.STATE._] = 'BY';
 	return userCache;
 }
+// Kleine Hilfsfunktion: Wandelt Strings (auch mit Komma wie "12,5") sicher in eine Zahl um
+const parseNum = (val) => {
+	if (typeof val !== 'string' || val.trim() === '') return NaN;
+	return Number(val.trim().replace(',', '.'));
+};
+const typeValidators = {
+	// Text & Formate
+	string: (val) => typeof val === 'string' && val.trim().length > 0, // Nicht-leerer Text
+
+	// Ganzzahlen (Integer)
+	int: (val) => /^-?\d+$/.test(val.trim()), // z. B. "-5", "0", "42"
+	intPositive: (val) => /^[1-9]\d*$/.test(val.trim()), // z. B. "1", "42" (ohne 0)
+	uint: (val) => /^\d+$/.test(val.trim()), // z. B. "0", "1", "42"
+
+	// Kommazahlen & allgemeine Zahlen (akzeptiert Punkt und Komma)
+	number: (val) => Number.isFinite(parseNum(val)), // z. B. "42", "-3.5", "12,5"
+	float: (val) => {
+		// Zwingend mit Nachkommastelle
+		const num = parseNum(val);
+		return Number.isFinite(num) && !Number.isInteger(num);
+	},
+	floatPositive: (val) => {
+		// > 0 (z. B. "0,5", "10")
+		const num = parseNum(val);
+		return Number.isFinite(num) && num > 0;
+	},
+	floatNonNegative: (val) => {
+		// >= 0 (z. B. "0", "12,5")
+		const num = parseNum(val);
+		return Number.isFinite(num) && num >= 0;
+	},
+	percentage: (val) => {
+		// "0" bis "100"
+		const num = parseNum(val);
+		return Number.isFinite(num) && num >= 0 && num <= 100;
+	},
+
+	// Booleans als Text
+	boolean: (val) => ['true', 'false', '1', '0', 'ja', 'nein'].includes(val.trim().toLowerCase()),
+};
 
 if (require.main !== module) {
 	// Export the constructor in compact mode
@@ -2165,3 +2356,5 @@ if (require.main !== module) {
 	// otherwise start the instance directly
 	new SqlTelegramFarm();
 }
+//# sourceMappingURL=main.js.map
+//# sourceMappingURL=main.js.map
