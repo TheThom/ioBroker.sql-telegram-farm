@@ -2,6 +2,7 @@
 	"GET": {
 		"FIREWOOD": {
 			"USED_NUMBERS": "get.firewood.usedNumbers",
+			"UN_USED_NUMBERS": "get.firewood.unUsedNumbers",
 			"VALID_TYPES": "get.firewood.validTypes",
 			"VALID_LOCATIONS": "get.firewood.validLocations",
 			"STATUS": "get.firewood.status",

@@ -7,6 +7,7 @@
 // The adapter-core module gives you access to the core ioBroker functions
 // you need to create an adapter
 const utils = require('@iobroker/adapter-core');
+const DEBUG = true;
 
 //const menu = require('./lib/menu.json');
 
@@ -35,6 +36,7 @@ const MENU_DYNAMIC = require('./lib/menuDynamic.json');
 const SETTINGS = require('./lib/settings.json');
 const MYSQL = require('./lib/mySql.json');
 const FOLDER = require('./lib/folder.json');
+const { log } = require('console');
 
 class SqlTelegramFarm extends utils.Adapter {
 	/**
@@ -278,6 +280,8 @@ class SqlTelegramFarm extends utils.Adapter {
 	async prepareRequest(user, command) {
 		//let commandText = command.replace(/[^\x00-\xFF]/g,'').trim();                   //remove the emojis from the command (used to switch the command)
 		//const commandText = command;
+		command = String(command).replace(/\s+/g, ' ').trim();
+
 		if (!this.sql) {
 			this.sendTextToUser(user, 'prepareRequest: this.sql is not available');
 			return;
@@ -337,27 +341,37 @@ class SqlTelegramFarm extends utils.Adapter {
 			newUserMenuKey = MENU._;
 		}
 		let userMenu = await this.getMenu(user, userMenuKey);
-		let validInput = false;
 		let keyboard = [];
 		const text = [];
-
+		let validInputs = [];
 		let buttonClicked = [];
 
 		this.log.warn('userMenu: ' + JSON.stringify(userMenu));
 
-		// get the clicked button
+		//-----------------------
+		// get the clicked button and validate the input
+		//-----------------------
+
 		for (const button of userMenu.buttons.flat()) {
 			if (!button || typeof button !== 'object') continue;
 
+			console.log(newUserMenuKey + '==' + MENU._ + '&&' + '_escape' + 'in' + JSON.stringify(button));
+			if (newUserMenuKey == MENU._) {
+				buttonClicked = await this.getMenu(user, MENU._);
+				break;
+			}
 			if ('text' in button) {
-				if (button.text === command) {
+				const buttonText = await this.dynamicTextToString(user, button.text, userCache);
+				if (buttonText == command) {
 					buttonClicked = button;
 					break;
+				} else {
+					validInputs.push('"' + buttonText + '"');
 				}
 			} else if ('validate' in button) {
 				const validator = typeValidators[button.validate];
 				if (!validator) {
-					this.sendTextToUser('Validate user Input "${button.validate}" ist nicht definiert.');
+					await this.sendTextToUser('Validate user Input "${button.validate}" ist nicht definiert.');
 					return false;
 				}
 				if (validator(command)) {
@@ -365,25 +379,53 @@ class SqlTelegramFarm extends utils.Adapter {
 					userCache[userMenuKey] = command;
 					break;
 				} else {
-					this.sendTextToUser(user, 'Ungültige Eingabe: "' + command + '"');
-					return;
+					validInputs.push('Ein Wert vom Typ: "' + button.validate + '"');
 				}
 			} else if ('generate' in button) {
-				if (await this.generateNumbers(user, button, userCache).includes(command)) {
+				const buttonGenerate = await this.generateNumbers(user, button, userCache);
+				if (buttonGenerate.includes(command)) {
 					buttonClicked = button;
 					userCache[userMenuKey] = command;
 					break;
 				} else {
-					this.sendTextToUser(user, 'Ungültige Eingabe: "' + command + '"');
-					return;
+					validInpus.push('eine Zahl aus dieser Auswahl: ');
+					for (const btn in buttonGenerate) {
+						validInputs.push('"' + buttonGenerate[btn] + '", ');
+					}
+					validInputs.push(' ');
+				}
+			} else if ('get' in button) {
+				const arrValues = await this.sql.get(user, button.get, userCache);
+				if (arrValues.includes(command)) {
+					buttonClicked = button;
+					userCache[userMenuKey] = command;
+					break;
+				} else {
+					validInputs.push('Ein Element aus dieser Auswahl: ');
+					for (const val in arrValues) {
+						validInputs.push('"' + arrValues[val] + '", ');
+					}
+					validInputs.push(' ');
+				}
+			} else if ('special' in button) {
+				await this.sendTextToUser(user, button.special + '===' + command);
+				if (button.special === command) {
+					await this.sendTextToUser(user, 'entered');
+					buttonClicked = button;
+					break;
+				} else {
+					validInputs.push('"' + (SETTINGS?.buttons?.special?.[button.special]?.text ?? 'Unbekannt') + '"');
 				}
 			}
 		}
-		if (!buttonClicked) {
-			await this.sendTextToUser(user, '"newUserMenu" konnte nicht erstellt werden - kein "button" definiert');
+		if (Array.isArray(buttonClicked) && buttonClicked.length === 0) {
+			await this.sendTextToUser(user, 'Ungültige Eingabe. Akzeptierte Eingaben:');
+			await this.sendTextToUser(user, validInputs);
 			return;
 		}
 		this.log.warn('buttonClicked: ' + JSON.stringify(buttonClicked));
+
+		//Get a new target menu and handle the instructions inside the clicked button
 
 		if ('target' in buttonClicked) {
 			newUserMenuKey = buttonClicked.target;
@@ -394,6 +436,44 @@ class SqlTelegramFarm extends utils.Adapter {
 		if ('clear-cache' in buttonClicked) {
 			userCache = emtyUserCache;
 		}
+		if ('setCache' in buttonClicked) {
+			const entries = Array.isArray(buttonClicked.setCache) ? buttonClicked.setCache : [buttonClicked.setCache];
+			for (const entry of entries) {
+				if (entry?.key !== undefined && entry?.value !== undefined) {
+					userCache[entry.key] = await this.dynamicTextToString(user, entry.value, userCache);
+				} else if (entry?.key !== undefined) {
+					userCache[entry.key] = command;
+					break;
+				} else if (entry?.value !== undefined) {
+					userCache[userMenuKey] = await this.dynamicTextToString(user, entry.value, userCache);
+				} else {
+					await this.sendTextToUser(
+						user,
+						'setCache: Kein "key" oder "value" gefunden: "' + JSON.stringify(entry) + '"',
+					);
+				}
+			}
+		}
+		if ('deleteCache' in buttonClicked) {
+			const deleteCaches = Array.isArray(buttonClicked.deleteCache)
+				? buttonClicked.deleteCache
+				: [buttonClicked.deleteCache];
+			for (const cache of deleteCaches) {
+				if (cache in userCache) {
+					if (DEBUG) {
+						await this.sendTextToUser(user, 'deleteCache: "' + cache + '": "' + userCache[cache] + '"');
+					}
+					delete userCache[cache];
+				} else {
+					await this.sendTextToUser(
+						user,
+						'deleteCache: Cache Eintrag "' + cache + '" existiert nicht im userCache',
+					);
+				}
+			}
+		}
+
+		//Find the new Menu
 
 		newUserMenu = await this.getMenu(user, newUserMenuKey);
 		this.log.warn('newUserMenu: ' + newUserMenuKey + ':' + JSON.stringify(newUserMenu));
@@ -404,7 +484,7 @@ class SqlTelegramFarm extends utils.Adapter {
 		while (newUserMenu && typeof newUserMenu === 'object' && 'dialog' in newUserMenu) {
 			attempts++;
 			if (attempts > maxAttempts) {
-				this.sendTextToUser(user, 'dialog: Maximales Schleifenlimit erreicht.');
+				await this.sendTextToUser(user, 'dialog: Maximales Schleifenlimit erreicht.');
 				break;
 			}
 
@@ -412,9 +492,13 @@ class SqlTelegramFarm extends utils.Adapter {
 				userCache.targets.push(newUserMenu.target);
 				this.log.warn(JSON.stringify(userCache));
 			} else {
-				this.sendTextToUser('Dialog: "' + newUserMenuKey + '" - kein "target" definiert');
+				await this.sendTextToUser('Dialog: "' + newUserMenuKey + '" - kein "target" definiert');
 				newUserMenuKey = MENU._;
 			}
+			if ('title' in newUserMenu) {
+				text.push(await this.dynamicTextToString(user, newUserMenu.title, userCache));
+			}
+
 			newUserMenuKey = newUserMenu.dialog;
 			this.log.warn('newUserMenuKey: ' + newUserMenuKey);
 			newUserMenu = await this.getMenu(user, newUserMenuKey);
@@ -422,19 +506,22 @@ class SqlTelegramFarm extends utils.Adapter {
 		}
 
 		if (!newUserMenu || (Array.isArray(newUserMenu) && newUserMenu.length === 0)) {
-			await this.sendTextToUser(user, '"newUserMenu" konnte nicht definiert werden');
+			await this.sendTextToUser(user, '"newUserMenu" konnte nicht gefunden werden');
 			newUserMenuKey = MENU._;
 			newUserMenu = await this.getMenu(user, newUserMenuKey);
+		}
+
+		if (!Array.isArray(text) || text.length === 0) {
+			if ('title' in newUserMenu) {
+				text.push(await this.dynamicTextToString(user, newUserMenu.title, userCache));
+			} else {
+				text.push('Kein "title" definiert. Der "title" kann auch in einem vorgelagerten Dialog gesetzt werden');
+			}
 		}
 		//Handle the new user Menu
 
 		if ('clear-cache' in newUserMenu) {
 			userCache = emtyUserCache;
-		}
-		if ('title' in newUserMenu) {
-			text.push(await this.dynamicTextToString(user, newUserMenu.title, userCache));
-		} else {
-			text.push('Kein "title" definiert. Menu: "' + newUserMenuKey + '"');
 		}
 
 		//show the new user Menu
@@ -447,7 +534,7 @@ class SqlTelegramFarm extends utils.Adapter {
 						const specialButtonText = SETTINGS?.buttons?.special?.[button.special]?.text ?? 'undefined';
 						keyboardRow.push(specialButtonText);
 						if (specialButtonText == 'undefined') {
-							this.sendTextToUser(
+							await this.sendTextToUser(
 								user,
 								'Special buttons: Button: "' +
 									button.special +
@@ -457,7 +544,11 @@ class SqlTelegramFarm extends utils.Adapter {
 					} else if ('text' in button) {
 						keyboardRow.push(await this.dynamicTextToString(user, button.text, userCache));
 					} else if ('get' in button) {
-						keyboardRow.push('get');
+						keyboard = updateKeyboard(
+							keyboard,
+							await this.sql.get(user, button.get, userCache),
+							button?.columns,
+						);
 					} else if ('generate' in button) {
 						keyboard = updateKeyboard(
 							keyboard,
@@ -483,6 +574,7 @@ class SqlTelegramFarm extends utils.Adapter {
 		//console.warn(JSON.stringify(userCache));
 		await this.setState('users.' + user + '.cache', { val: JSON.stringify(userCache), ack: true });
 
+		//#region notused
 		//Find the new menu and get it as JSON
 
 		/*
@@ -1914,6 +2006,7 @@ class SqlTelegramFarm extends utils.Adapter {
 	// 	}
 	// }
 
+	//#endregion
 	async getMenu(user, target) {
 		if (target in MENU_DYNAMIC) {
 			return MENU_DYNAMIC[target];
@@ -1925,11 +2018,15 @@ class SqlTelegramFarm extends utils.Adapter {
 	}
 
 	async dynamicTextToString(user, text, cache) {
+		text = Array.isArray(text) ? text : [text];
 		let returnString = '';
-		if (typeof text === 'string') {
-			return text;
+		if (text.length === 1 && typeof text[0] === 'string') {
+			return text[0];
 		}
-		await this.sendTextToUser(user, 'item: ' + JSON.stringify(text));
+		if (DEBUG) {
+			await this.sendTextToUser(user, 'dynamicTextToString: ' + JSON.stringify(text));
+		}
+
 		if (!Array.isArray(text)) {
 			this.sendMenuToUser(
 				user,
@@ -1950,10 +2047,71 @@ class SqlTelegramFarm extends utils.Adapter {
 						'dynamicTextToString: cache "' + item.cache + '" not found in cache',
 					);
 				}
+			} else if ('function' in item) {
+				returnString += await this.functions(user, item.function, cache);
+			} else {
+				await this.sendTextToUser(
+					user,
+					'dynamicTextToString: kein gültiges Keywort gefunden in: "' + text + '"',
+				);
+				await this.sendTextToUser(user, 'Gültige Keywörter: "text, "cache", "function"');
 			}
+		}
+		if (DEBUG) {
+			await this.sendTextToUser(user, 'dynamicTextToString - Result: "' + returnString + '"');
 		}
 		return returnString;
 	}
+
+	async functions(user, func, cache) {
+		const match = func.trim().match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\((.*)\)$/);
+
+		if (!match) {
+			await this.sendTextToUser(user, "Funktion kann nicht gelesen werden: '" + func + "'");
+			return '';
+		}
+
+		const name = match[1];
+		const argsString = match[2].trim();
+		const params = argsString === '' ? [] : argsString.split(',').map((p) => p.trim());
+		await this.sendTextToUser(user, 'functions - Name: "' + name + '"');
+		await this.sendTextToUser(user, 'function - params:' + JSON.stringify(params));
+		let returnString = '';
+		switch (name) {
+			case 'createDateMod': {
+				const date = new Date(Date.now());
+				date.setDate(date.getDate() + Number(params[2]) || 0);
+				date.setMonth(date.getMonth() + Number(params[1]) || 0);
+				date.setFullYear(date.getFullYear() + Number(params[0]) || 0);
+
+				returnString =
+					date.getUTCFullYear() +
+					'-' +
+					(date.getUTCMonth() + 1) + // months from 1-12
+					'-' +
+					date.getUTCDate() +
+					' ' +
+					date.getUTCHours() +
+					':' +
+					date.getUTCMinutes() +
+					':' +
+					date.getUTCSeconds();
+				break;
+			}
+			case 'sql.get': {
+				returnString = await this.sql.get(user, params[0], cache);
+			}
+			case 'sql.set': {
+				returnString = await this.sql.set(user, params[0], cache);
+			}
+			default:
+				await this.sendTextToUser(user, "Ungültige Funktion: '" + name + "'");
+				returnString = '';
+		}
+
+		return String(returnString);
+	}
+
 	async generateNumbers(user, obj, cache) {
 		const start = typeof obj?.start === 'number' && !Number.isNaN(obj.start) ? obj.start : 0;
 		const end = typeof obj?.end === 'number' && !Number.isNaN(obj.end) ? obj.end : 0;
@@ -2045,7 +2203,7 @@ class SqlTelegramFarm extends utils.Adapter {
 			return;
 		}
 		if (!fs.existsSync(filePath)) {
-			this.sendTextToUser(user, 'sendFileToUser: Verzeichnis existiert nicht: "' + filePath + '"');
+			await this.sendTextToUser(user, 'sendFileToUser: Verzeichnis existiert nicht: "' + filePath + '"');
 			return;
 		}
 		//const items = await fs.readdirSync(filePath);
@@ -2063,7 +2221,7 @@ class SqlTelegramFarm extends utils.Adapter {
 			this.log.warn('updateFileSystem: No user defined;');
 		}
 		if (!this.sql) {
-			this.sendTextToUser(user, 'updateFileSystem: No sql connection possible - return');
+			await this.sendTextToUser(user, 'updateFileSystem: No sql connection possible - return');
 			return false;
 		}
 
@@ -2088,14 +2246,17 @@ class SqlTelegramFarm extends utils.Adapter {
 
 	async moveFile(user, sourcePath, destinationPath, destinationFileName) {
 		if (!fs.existsSync(sourcePath)) {
-			this.sendTextToUser(user, 'copyFiles: sourcePath - Verzeichnis existiert nicht: "' + sourcePath + '"');
+			await this.sendTextToUser(
+				user,
+				'copyFiles: sourcePath - Verzeichnis existiert nicht: "' + sourcePath + '"',
+			);
 			return false;
 		}
 		if (!destinationPath.startsWith(this.config.database.filepath)) {
 			destinationPath = this.config.database.filepath + destinationPath + '/';
 		}
 		if (!fs.existsSync(destinationPath)) {
-			this.sendTextToUser(
+			await this.sendTextToUser(
 				user,
 				'copyFiles: destinationPath - Verzeichnis existiert nicht: "' + destinationPath + '"',
 			);
@@ -2109,7 +2270,7 @@ class SqlTelegramFarm extends utils.Adapter {
 				'file copied and removed source: ' + sourcePath + '\r\n' + destinationPath + destinationFileName,
 			);
 		} catch (err) {
-			this.sendTextToUser(user, 'copyFiles: Fehler beim Kopieren: ' + String(err));
+			await this.sendTextToUser(user, 'copyFiles: Fehler beim Kopieren: ' + String(err));
 		}
 	}
 
@@ -2322,9 +2483,13 @@ const typeValidators = {
 	// Kommazahlen & allgemeine Zahlen (akzeptiert Punkt und Komma)
 	number: (val) => Number.isFinite(parseNum(val)), // z. B. "42", "-3.5", "12,5"
 	float: (val) => {
-		// Zwingend mit Nachkommastelle
+		const str = String(val).trim();
 		const num = parseNum(val);
-		return Number.isFinite(num) && !Number.isInteger(num);
+
+		// Nachkommateil ([.,]\d+)? ist jetzt optional
+		const istGueltigeZahl = /^[+-]?\d+([.,]\d+)?$/.test(str);
+
+		return Number.isFinite(num) && istGueltigeZahl;
 	},
 	floatPositive: (val) => {
 		// > 0 (z. B. "0,5", "10")
