@@ -12,7 +12,7 @@
 		"title": "Brennholz",
 		"buttons": [
 			{ "text": "Hauptmenü", "target": "/" },
-			{ "text": "Brennholz Status", "target": "/firewood", "function": "sql.get(firewood.status)" },
+			{ "text": "Brennholz Status", "target": "/firewood", "execute": "sql(firewood.printStatus)" },
 			{
 				"text": "Neues Brennholz",
 				"target": "/firewood/new",
@@ -20,6 +20,19 @@
 			},
 			{ "text": "Brennholz bearbeiten", "target": "/firewood/edit" }
 		]
+	},
+	"/firewood/newSequence": {
+		"sequence": {
+			"dialoges": [
+				"/firewood/new/number",
+				"/firewood/amount",
+				"/firewood/type",
+				"/firewood/date",
+				"/firewood/new/location",
+				"/firewood/new/notes"
+			],
+			"target": "/review"
+		}
 	},
 	"/firewood/new": {
 		"dialog": "/firewood/new/number",
@@ -86,15 +99,26 @@
 				"target": "/firewood/new/review"
 			},
 			[
-				{ "text": "Speichern", "target": "/firewood", "set": "firewood.new.save" },
-				{ "special": "abort", "target": "/firewood", "clear-cache": true }
+				{ "text": "Speichern", "target": "/firewood", "execute": "sql(firewood.new.save)" },
+				{ "text": "Abbruch", "target": "/firewood", "clear-cache": true }
 			]
 		]
 	},
 	"/firewood/edit": {
 		"title": "Welches Nummer wurde angebracht?",
-		"buttons": [{ "get": "firewood.usedNumbers" }, { "special": "back" }],
-		"target": "/firewood/edit/overview"
+		"buttons": [
+			{
+				"get": "sql(firewood.usedNumbers)",
+				"target": "/firewood/edit/overview",
+				"columns": 3,
+				"setCache": {
+					"getCache": "firewood.datasetByNumber",
+					"parameters": { "number": { "cache": "/firewood/edit" } },
+					"namespace": "/firewood/"
+				}
+			},
+			{ "text": "zurück", "target": "/firewood" }
+		]
 	},
 	"/firewood/edit/overview": {
 		"title": "Brennholz Bearbeiten",
@@ -102,44 +126,54 @@
 			[
 				{ "text": [{ "string": "Id: " }, { "cache": "/firewood/id" }], "target": "/firewood/edit/overview" },
 				{
-					"text": [{ "string": "Nr.: " }, { "cache": "/firewood/edit/number" }],
+					"text": [{ "string": "Nr.: " }, { "cache": "/firewood/nr" }],
 					"target": "/firewood/edit/overview"
 				},
 				{
-					"text": [{ "string": "Art:", "cache": "/firewood/type" }],
-					"dialog": "/firewood/type",
+					"text": [{ "string": "Art:", "cache": "/firewood/typ" }],
+					"dialog": "/firewood/typ",
+					"namespace": "/firewood/",
 					"target": "/firewood/edit/overview"
 				}
 			],
 			{
 				"text": [{ "string": "Menge: " }, { "cache": "/firewood/amount" }, { "string": " [Ster]" }],
 				"dialog": "/firewood/amount",
+				"namespace": "/firewood/",
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Lagerort: " }, { "cache": "/firewood/location" }],
 				"dialog": "/firewood/location",
+				"namespace": "/firewood/",
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Notizen: " }, { "cache": "/firewood/notes" }],
 				"dialog": "/firewood/notes",
+				"namespace": "/firewood/",
 				"target": "/firewood/edit/overview"
 			},
 			{
-				"text": [{ "string": "Datum: " }, { "cache": "/firewood/date" }],
-				"dialog": "/firewood/date",
+				"text": [{ "string": "Datum: " }, { "cache": "/firewood/dateMod" }],
+				"dialog": "/firewood/dateMod",
+				"namespace": "/firewood/",
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Feuchtigkeit: " }, { "cache": "/firewood/humidity" }, { "string": "%" }],
 				"dialog": "/firewood/humidity",
+				"namespace": "/firewood/",
 				"target": "/firewood/edit/overview"
 			},
 			{ "text": "auflösen", "target": "/firewood/edit/delete" },
 
 			[
-				{ "text": "Speichern", "target": "/firewood", "set": "MYSQL.SET.FIREWOOD.EDIT.SAVE" },
+				{
+					"text": "Speichern",
+					"target": "/firewood",
+					"execute": { "function": "sql(firewood.save)", "namespace": "/firewood/" }
+				},
 				{ "text": "Abbrechen", "target": "/firewood", "clear-cache": true }
 			]
 		]
@@ -152,7 +186,7 @@
 				"get": "firewood.unUsedNumbers",
 				"columns": 5
 			},
-			{ "special": "back" }
+			{ "text": "zurück" }
 		]
 	},
 	"/firewood/amount": {
@@ -164,7 +198,7 @@
 				"validate": "uint",
 				"target": "/firewood/amountDetailed"
 			},
-			{ "special": "back" }
+			{ "text": "zurück" }
 		]
 	},
 	"/firewood/amountDetailed": {
@@ -183,29 +217,30 @@
 				"setCache": { "key": "/firewood/amount" },
 				"deleteCache": "/firewood/amountDetailed"
 			},
-			{ "special": "back", "target": "/firewood/new/amount" }
+			{ "text": "zurück", "target": "/firewood/new/amount" }
 		]
 	},
-	"/firewood/type": {
+	"/firewood/typ": {
 		"title": "Welche Holzart?",
 		"buttons": [
 			{
 				"get": "firewood.validTypes"
 			},
-			{ "special": "back" }
+			{ "text": "zurück" }
 		]
 	},
 	"/firewood/date": {
 		"title": "Wann wurde das Holz gemacht?",
-		"dialog": "/selectDate"
+		"dialog": "/selectDate",
+		"namespace": "/firewood/date/"
 	},
 	"/firewood/location": {
 		"title": "Wo wird das Holz gelagert?",
-		"buttons": [{ "get": "firewood.validLocations" }, { "special": "back" }]
+		"buttons": [{ "get": "firewood.validLocations" }, { "text": "zurück" }]
 	},
 	"/firewood/notes": {
 		"title": "Notizen",
-		"buttons": [{ "special": "skip", "validate": "string" }]
+		"buttons": [{ "text": "überspringen", "validate": "string" }]
 	},
 	"/firewood/humidity": {
 		"title": "Wie hoch ist die Holzfeuchtigkeit?",
@@ -215,8 +250,12 @@
 				"columns": 5,
 				"validate": "uint"
 			},
-			{ "special": "back" }
+			{ "text": "zurück" }
 		]
+	},
+
+	"/machines": {
+		"buttons": [{ "text": "zurück", "target": "/" }]
 	},
 
 	"/selectDate": {
@@ -226,7 +265,7 @@
 			{ "text": "letzte Woche", "setCache": { "value": { "function": "createDateMod(0,0,-7)" } } },
 			{ "text": "letzten Monat", "setCache": { "value": { "function": "createDateMod(0,-1,0)" } } },
 			{ "text": "Datum auswählen", "target": "/selectDate/year" },
-			{ "special": "back" }
+			{ "text": "zurück" }
 		]
 	},
 	"/selectDate/year": {
@@ -238,7 +277,7 @@
 				"validate": "uint",
 				"target": "/selectDate/month"
 			},
-			{ "special": "back", "target": "/selectDate" }
+			{ "text": "zurück", "target": "/selectDate" }
 		]
 	},
 	"/selectDate/month": {
@@ -250,7 +289,7 @@
 				"validate": "uint",
 				"target": "/selectDate/day"
 			},
-			{ "special": "back", "target": "/selectDate/year" }
+			{ "text": "zurück", "target": "/selectDate/year" }
 		]
 	},
 	"title": "Tag",
@@ -272,7 +311,7 @@
 				},
 				"deleteCache": ["/selectDate/year", "/selectDate/month", "/selectDate/day"]
 			},
-			{ "special": "back", "target": "/selectDate/month" }
+			{ "text": "zurück", "target": "/selectDate/month" }
 		]
 	}
 }

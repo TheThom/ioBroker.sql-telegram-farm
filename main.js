@@ -7,7 +7,7 @@
 // The adapter-core module gives you access to the core ioBroker functions
 // you need to create an adapter
 const utils = require('@iobroker/adapter-core');
-const DEBUG = true;
+const DEBUG = false;
 
 //const menu = require('./lib/menu.json');
 
@@ -395,7 +395,7 @@ class SqlTelegramFarm extends utils.Adapter {
 					validInputs.push(' ');
 				}
 			} else if ('get' in button) {
-				const arrValues = await this.sql.get(user, button.get, userCache);
+				const arrValues = await this.functions(user, 'list', button.get, userCache);
 				if (arrValues.includes(command)) {
 					buttonClicked = button;
 					userCache[userMenuKey] = command;
@@ -433,23 +433,44 @@ class SqlTelegramFarm extends utils.Adapter {
 			newUserMenuKey = userCache.targets.shift();
 		}
 
+		if ('execute' in buttonClicked) {
+			await this.functions(user, 'execute', buttonClicked.execute, userCache);
+		}
+
 		if ('clear-cache' in buttonClicked) {
 			userCache = emtyUserCache;
 		}
 		if ('setCache' in buttonClicked) {
 			const entries = Array.isArray(buttonClicked.setCache) ? buttonClicked.setCache : [buttonClicked.setCache];
 			for (const entry of entries) {
-				if (entry?.key !== undefined && entry?.value !== undefined) {
-					userCache[entry.key] = await this.dynamicTextToString(user, entry.value, userCache);
+				const key = entry?.key ? entry.key : userMenuKey;
+
+				if (entry?.value !== undefined) {
+					userCache[key] = await this.dynamicTextToString(user, entry.value, userCache);
+				} else if (entry?.getCache !== undefined) {
+					const parameters = entry?.parameters ? entry.parameters : {};
+					const namespace = entry?.namespace ? entry.namespace : '';
+					for (const paramKey in parameters) {
+						parameters[paramKey] = await this.dynamicTextToString(user, parameters[paramKey], userCache);
+					}
+					const cacheResult = await this.sql.getCache(
+						user,
+						entry.getCache,
+						entry?.parameters ? entry.parameters : {},
+					);
+					for (const entry in cacheResult) {
+						userCache[namespace + entry] = cacheResult[entry];
+					}
+					this.log.warn('getCache: cacheResult: "' + JSON.stringify(cacheResult) + '"');
+					this.log.warn('getCache: userCache: "' + JSON.stringify(userCache) + '"');
+					this.log.warn('getCache: parameters: "' + JSON.stringify(parameters) + '"');
 				} else if (entry?.key !== undefined) {
 					userCache[entry.key] = command;
 					break;
-				} else if (entry?.value !== undefined) {
-					userCache[userMenuKey] = await this.dynamicTextToString(user, entry.value, userCache);
 				} else {
 					await this.sendTextToUser(
 						user,
-						'setCache: Kein "key" oder "value" gefunden: "' + JSON.stringify(entry) + '"',
+						'setCache: Kein "key", "value" oder "function" gefunden: "' + JSON.stringify(entry) + '"',
 					);
 				}
 			}
@@ -530,23 +551,12 @@ class SqlTelegramFarm extends utils.Adapter {
 				const keyboardRow = [];
 				const buttons = Array.isArray(buttonRow) ? buttonRow : buttonRow ? [buttonRow] : [];
 				for (const button of buttons) {
-					if ('special' in button) {
-						const specialButtonText = SETTINGS?.buttons?.special?.[button.special]?.text ?? 'undefined';
-						keyboardRow.push(specialButtonText);
-						if (specialButtonText == 'undefined') {
-							await this.sendTextToUser(
-								user,
-								'Special buttons: Button: "' +
-									button.special +
-									'" ist in settings.json nicht definiert',
-							);
-						}
-					} else if ('text' in button) {
+					if ('text' in button) {
 						keyboardRow.push(await this.dynamicTextToString(user, button.text, userCache));
 					} else if ('get' in button) {
 						keyboard = updateKeyboard(
 							keyboard,
-							await this.sql.get(user, button.get, userCache),
+							await this.functions(user, 'list', button.get, userCache),
 							button?.columns,
 						);
 					} else if ('generate' in button) {
@@ -2048,7 +2058,7 @@ class SqlTelegramFarm extends utils.Adapter {
 					);
 				}
 			} else if ('function' in item) {
-				returnString += await this.functions(user, item.function, cache);
+				returnString += await this.functions(user, 'string', item.function, cache);
 			} else {
 				await this.sendTextToUser(
 					user,
@@ -2063,53 +2073,89 @@ class SqlTelegramFarm extends utils.Adapter {
 		return returnString;
 	}
 
-	async functions(user, func, cache) {
+	async functions(user, type, func, cache) {
 		const match = func.trim().match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\((.*)\)$/);
-
+		/////////////////////////////////////////////////////////////////////////////////////////////////////////////////		xyc(;
 		if (!match) {
 			await this.sendTextToUser(user, "Funktion kann nicht gelesen werden: '" + func + "'");
-			return '';
+			//return '';
 		}
 
-		const name = match[1];
-		const argsString = match[2].trim();
+		const name = match ? match[1] : func;
+		const argsString = match ? match[2].trim() : '';
 		const params = argsString === '' ? [] : argsString.split(',').map((p) => p.trim());
-		await this.sendTextToUser(user, 'functions - Name: "' + name + '"');
+		await this.sendTextToUser(user, 'function - name:' + JSON.stringify(name));
 		await this.sendTextToUser(user, 'function - params:' + JSON.stringify(params));
-		let returnString = '';
-		switch (name) {
-			case 'createDateMod': {
-				const date = new Date(Date.now());
-				date.setDate(date.getDate() + Number(params[2]) || 0);
-				date.setMonth(date.getMonth() + Number(params[1]) || 0);
-				date.setFullYear(date.getFullYear() + Number(params[0]) || 0);
+		switch (type) {
+			case 'string': {
+				let returnString = '';
+				switch (func) {
+					case 'createDateMod': {
+						const date = new Date(Date.now());
+						date.setDate(date.getDate() + Number(params[2]) || 0);
+						date.setMonth(date.getMonth() + Number(params[1]) || 0);
+						date.setFullYear(date.getFullYear() + Number(params[0]) || 0);
 
-				returnString =
-					date.getUTCFullYear() +
-					'-' +
-					(date.getUTCMonth() + 1) + // months from 1-12
-					'-' +
-					date.getUTCDate() +
-					' ' +
-					date.getUTCHours() +
-					':' +
-					date.getUTCMinutes() +
-					':' +
-					date.getUTCSeconds();
+						returnString =
+							date.getUTCFullYear() +
+							'-' +
+							(date.getUTCMonth() + 1) + // months from 1-12
+							'-' +
+							date.getUTCDate() +
+							' ' +
+							date.getUTCHours() +
+							':' +
+							date.getUTCMinutes() +
+							':' +
+							date.getUTCSeconds();
+						break;
+					}
+					default:
+						await this.sendTextToUser(
+							user,
+							'functions - Name: "' + name + '" nicht gefunden im type "string"',
+						);
+						break;
+				}
+				return returnString;
+			}
+			case 'list': {
+				let returnString = [];
+				switch (name) {
+					case 'sql': {
+						returnString = await this.sql.get(user, params[0], cache);
+						break;
+					}
+
+					default:
+						returnString = await this.sql.get(user, name, cache);
+						this.log.error(typeof returnString);
+						this.log.error(JSON.stringify(returnString));
+						break;
+				}
+				return returnString;
+			}
+
+			case 'execute': {
+				switch (name) {
+					case 'sql': {
+						await this.sql.execute(user, params[0], cache);
+						break;
+					}
+					default:
+						await this.sendTextToUser(
+							user,
+							'functions - Name: "' + name + '" nicht gefunden im type "execute"',
+						);
+						break;
+				}
 				break;
 			}
-			case 'sql.get': {
-				returnString = await this.sql.get(user, params[0], cache);
-			}
-			case 'sql.set': {
-				returnString = await this.sql.set(user, params[0], cache);
-			}
 			default:
-				await this.sendTextToUser(user, "Ungültige Funktion: '" + name + "'");
-				returnString = '';
+				await this.sendTextToUser(user, 'functions - Name: "' + name + '"');
+				await this.sendTextToUser(user, 'type: "' + type + '" ist ungültig');
+				break;
 		}
-
-		return String(returnString);
 	}
 
 	async generateNumbers(user, obj, cache) {
@@ -2387,9 +2433,10 @@ function isFloat(value) {
 	return !isNaN(value) && parseFloat(value) == value && !isNaN(parseFloat(value));
 }
 
-function updateKeyboard(keyboard, arrValues, columns) {
+function updateKeyboard(keyboard, values, columns) {
 	columns ||= 1;
-	const arrValuesLength = arrValues ? arrValues.length : 0;
+	const arrValuesLength = values ? values.length : 0;
+	const arrValues = typeof values === 'string' ? values.split(',') : values || [];
 	let row = [];
 	let valuesCount = 0;
 
