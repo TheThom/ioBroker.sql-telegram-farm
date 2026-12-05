@@ -2,49 +2,73 @@
 <html lang="de">
 	<head>
 		<meta charset="UTF-8" />
-		<title>Adapter Web-Steuerung</title>
+		<title>Users Cache Live (API)</title>
+		<style>
+			body {
+				font-family: sans-serif;
+				padding: 20px;
+			}
+			pre {
+				background: #f4f4f4;
+				padding: 15px;
+				border-radius: 5px;
+				overflow-x: auto;
+			}
+			.status {
+				font-weight: bold;
+				color: green;
+			}
+			.error {
+				font-weight: bold;
+				color: red;
+			}
+		</style>
 	</head>
 	<body>
-		<h2>Backend-Aktion auslösen</h2>
-
-		<!-- Input und Button -->
-		<input type="text" id="mein-input" value="Test-Daten" />
-		<button id="mein-button">Berechnung starten</button>
-
-		<!-- Das Textfeld für das Ergebnis -->
-		<h3>Ergebnis vom Adapter:</h3>
-		<textarea id="ergebnis-feld" rows="4" cols="50" readonly>Noch kein Klick...</textarea>
+		<h2>Live-Ansicht: users.cache</h2>
+		<p>Status: <span id="status" class="status">Lade...</span></p>
+		<pre id="cache-anzeige">Warte auf Daten...</pre>
 
 		<script>
-			document.getElementById('mein-button').addEventListener('click', async () => {
-				const inputWert = document.getElementById('mein-input').value;
-				const ergebnisFeld = document.getElementById('ergebnis-feld');
-
-				ergebnisFeld.value = 'Lade...';
+			async function ladeCacheLive() {
+				const statusEl = document.getElementById('status');
+				const anzeigeEl = document.getElementById('cache-anzeige');
 
 				try {
-					// Ermittelt automatisch den Pfad (z.B. /mein-adapter.0/api/berechne?wert=...)
-					// Das funktioniert, weil die Seite im www-Ordner des exakt gleichen Adapters liegt
-					const pathArray = window.location.pathname.split('/');
-					const adapterNamespace = pathArray[1]; // Liefert 'mein-adapter.0'
+					const response = await fetch('/sql-telegram-farm/api/cache');
+					const json = await response.json();
 
-					// Ruft jetzt exakt /sql-telegram-farm/api/berechne auf
-					const response = await fetch(
-						'/sql-telegram-farm/api/berechne?wert=' + encodeURIComponent(inputWert),
-					);
-					const data = await response.json();
-
-					if (data.success) {
-						// Ergebnis im Textfeld anzeigen
-						ergebnisFeld.value = data.result;
-					} else {
-						ergebnisFeld.value = 'Fehler im Backend.';
+					if (!response.ok || !json.success) {
+						statusEl.textContent = 'Fehler: ' + (json.error || response.status);
+						statusEl.className = 'error';
+						return;
 					}
-				} catch (error) {
-					console.error('Fetch-Fehler:', error);
-					ergebnisFeld.value = 'Verbindungsfehler zum ioBroker Web-Adapter.';
+
+					// Zeitstempel formatieren
+					const zeit = new Date(json.ts).toLocaleTimeString('de-DE');
+					statusEl.textContent = `Verbunden (Stand: ${zeit})`;
+					statusEl.className = 'status';
+
+					// JSON schön formatieren, falls es ein JSON-String ist
+					if (!json.data) {
+						anzeigeEl.textContent = '(Leer)';
+					} else {
+						try {
+							const parsed = typeof json.data === 'string' ? JSON.parse(json.data) : json.data;
+							anzeigeEl.textContent = JSON.stringify(parsed, null, 2);
+						} catch (e) {
+							anzeigeEl.textContent = json.data;
+						}
+					}
+				} catch (err) {
+					statusEl.textContent = 'Verbindungsfehler zum Server';
+					statusEl.className = 'error';
 				}
-			});
+			}
+
+			// Sofort beim Öffnen laden und danach alle 2 Sekunden aktualisieren
+			ladeCacheLive();
+			setInterval(ladeCacheLive, 2000);
 		</script>
 	</body>
 </html>

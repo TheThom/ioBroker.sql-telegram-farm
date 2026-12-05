@@ -12,11 +12,26 @@
 		"title": "Brennholz",
 		"buttons": [
 			{ "text": "Hauptmenü", "target": "/" },
-			{ "text": "Brennholz Status", "target": "/firewood", "execute": "sql(firewood.printStatus)" },
+			{
+				"text": "Brennholz Status",
+				"execute": {
+					"sql": "firewood.printStatus",
+					"true": { "target": "/firewood" },
+					"false": { "target": "/firewood" }
+				}
+			},
 			{
 				"text": "Neues Brennholz",
-				"target": "/firewood/new",
-				"setCache": { "key": "/firewood/humidity", "value": "30" }
+				"target": "/firewood/new/overview",
+				"setCache": [
+					{ "/firewood/nr": "" },
+					{ "/firewood/typ": "" },
+					{ "/firewood/amount": "" },
+					{ "/firewood/location": "" },
+					{ "/firewood/notes": "-" },
+					{ "/firewood/dateMod": { "function": "createDateMod(0,0,0)" } },
+					{ "/firewood/humidity": "30" }
+				]
 			},
 			{ "text": "Brennholz bearbeiten", "target": "/firewood/edit" }
 		]
@@ -24,7 +39,7 @@
 	"/firewood/newSequence": {
 		"sequence": {
 			"dialoges": [
-				"/firewood/new/number",
+				"/firewood/new/nr",
 				"/firewood/amount",
 				"/firewood/type",
 				"/firewood/date",
@@ -34,7 +49,7 @@
 			"target": "/review"
 		}
 	},
-	"/firewood/new": {
+	"/firewood/newsdfdf": {
 		"dialog": "/firewood/new/number",
 		"target": "/firewood/new/amount"
 	},
@@ -58,48 +73,68 @@
 		"dialog": "/firewood/notes",
 		"target": "/firewood/new/review"
 	},
-	"/firewood/new/review": {
-		"title": "Überprüfung - neues Brennholz",
+	"/firewood/new/nr": {
+		"title": "Welche Nummer wurde angebracht?",
+		"buttons": [
+			{
+				"get": "firewood.unUsedNumbers",
+				"columns": 5,
+				"target": "/firewood/new/overview",
+				"setCache": "/firewood/nr"
+			},
+			{ "text": "zurück", "target": "/firewood" }
+		]
+	},
+	"/firewood/new/overview": {
+		"title": "Neues Brennholz anlegen",
 		"buttons": [
 			[
 				{
-					"text": [{ "string": "Nr.: " }, { "cache": "/firewood/new/number" }],
-					"dialog": "/firewood/new/number",
-					"target": "/firewood/new/review"
+					"text": [{ "string": "Nr.: " }, { "cache": "/firewood/nr" }],
+					"dialog": "/firewood/new/nr",
+					"target": "/firewood/new/overview"
 				},
 				{
-					"text": [{ "string": "Art:" }, { "cache": "/firewood/type" }],
-					"dialog": "/firewood/type",
-					"target": "/firewood/new/review"
+					"text": [{ "string": "Art:" }, { "cache": "/firewood/typ" }],
+					"dialog": "/firewood/typ",
+					"target": "/firewood/new/overview"
 				}
 			],
 			{
 				"text": [{ "string": "Menge: " }, { "cache": "/firewood/amount" }, { "string": " [Ster]" }],
 				"dialog": "/firewood/amount",
-				"target": "/firewood/new/review"
+				"target": "/firewood/new/overview"
 			},
 			{
 				"text": [{ "string": "Lagerort: " }, { "cache": "/firewood/location" }],
 				"dialog": "/firewood/location",
-				"target": "/firewood/new/review"
+				"target": "/firewood/new/overview"
 			},
 			{
 				"text": [{ "string": "Notizen: " }, { "cache": "/firewood/notes" }],
 				"dialog": "/firewood/notes",
-				"target": "/firewood/new/review"
+				"target": "/firewood/new/overview"
 			},
 			{
-				"text": [{ "string": "Datum: " }, { "cache": "/selectDate" }],
+				"text": [{ "string": "Datum: " }, { "cache": "/firewood/dateMod" }],
 				"dialog": "/firewood/date",
-				"target": "/firewood/new/review"
+				"target": "/firewood/new/overview"
 			},
 			{
 				"text": [{ "string": "Feuchtigkeit: " }, { "cache": "/firewood/humidity" }, { "string": " [%]" }],
 				"dialog": "/firewood/humidity",
-				"target": "/firewood/new/review"
+				"target": "/firewood/new/overview"
 			},
 			[
-				{ "text": "Speichern", "target": "/firewood", "execute": "sql(firewood.new.save)" },
+				{
+					"text": "Speichern",
+					"execute": {
+						"sql": "firewood.saveNew",
+						"namespace": "/firewood/",
+						"true": { "target": "/firewood", "clear-cache": true },
+						"false": { "target": "/firewood/new/overview" }
+					}
+				},
 				{ "text": "Abbruch", "target": "/firewood", "clear-cache": true }
 			]
 		]
@@ -111,11 +146,16 @@
 				"get": "sql(firewood.usedNumbers)",
 				"target": "/firewood/edit/overview",
 				"columns": 3,
-				"setCache": {
-					"getCache": "firewood.datasetByNumber",
-					"parameters": { "number": { "cache": "/firewood/edit" } },
-					"namespace": "/firewood/"
-				}
+				"setCache": [
+					{
+						"key": "/firewood/edit/nr"
+					},
+					{
+						"getCache": "firewood.datasetByNumber",
+						"parameters": { "nr": { "cache": "/firewood/edit/nr" } },
+						"namespace": "/firewood/"
+					}
+				]
 			},
 			{ "text": "zurück", "target": "/firewood" }
 		]
@@ -130,7 +170,7 @@
 					"target": "/firewood/edit/overview"
 				},
 				{
-					"text": [{ "string": "Art:", "cache": "/firewood/typ" }],
+					"text": [{ "string": "Art:" }, { "cache": "/firewood/typ" }],
 					"dialog": "/firewood/typ",
 					"namespace": "/firewood/",
 					"target": "/firewood/edit/overview"
@@ -156,7 +196,7 @@
 			},
 			{
 				"text": [{ "string": "Datum: " }, { "cache": "/firewood/dateMod" }],
-				"dialog": "/firewood/dateMod",
+				"dialog": "/firewood/date",
 				"namespace": "/firewood/",
 				"target": "/firewood/edit/overview"
 			},
@@ -172,23 +212,18 @@
 				{
 					"text": "Speichern",
 					"target": "/firewood",
-					"execute": { "function": "sql(firewood.save)", "namespace": "/firewood/" }
+					"execute": {
+						"sql": "firewood.saveEdit",
+						"namespace": "/firewood/",
+						"true": { "target": "/firewood" },
+						"false": { "target": "/firewood/edit/overview" }
+					}
 				},
 				{ "text": "Abbrechen", "target": "/firewood", "clear-cache": true }
 			]
 		]
 	},
 
-	"/firewood/new/number": {
-		"title": "Welche Nummer wurde angebracht?",
-		"buttons": [
-			{
-				"get": "firewood.unUsedNumbers",
-				"columns": 5
-			},
-			{ "text": "zurück" }
-		]
-	},
 	"/firewood/amount": {
 		"title": "Menge in Ster",
 		"buttons": [
@@ -214,8 +249,7 @@
 				},
 				"columns": 2,
 				"validate": "float",
-				"setCache": { "key": "/firewood/amount" },
-				"deleteCache": "/firewood/amountDetailed"
+				"setCache": { "key": "/firewood/amount" }
 			},
 			{ "text": "zurück", "target": "/firewood/new/amount" }
 		]
@@ -240,7 +274,7 @@
 	},
 	"/firewood/notes": {
 		"title": "Notizen",
-		"buttons": [{ "text": "überspringen", "validate": "string" }]
+		"buttons": [{ "text": "leer", "validate": "string" }]
 	},
 	"/firewood/humidity": {
 		"title": "Wie hoch ist die Holzfeuchtigkeit?",
@@ -294,6 +328,7 @@
 	},
 	"title": "Tag",
 	"/selectDate/day": {
+		"title": "Tag",
 		"buttons": [
 			{
 				"generate": { "start": 1, "end": 31, "step": 1 },

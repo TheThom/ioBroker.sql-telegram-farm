@@ -30,13 +30,28 @@ const fs = require('fs');
 const mySql = require('./lib/mySql');
 const docRec = require('./lib/documentRecognition');
 const backup = require('./lib/backup');
-const web = require('./lib/web');
+//const web = require('./lib/web');
 const MENU = require('./lib/menu.json');
-const MENU_DYNAMIC = require('./lib/menuDynamic.json');
+let MENU_DYNAMIC = JSON.parse(fs.readFileSync('./lib/menuDynamic.json', 'utf-8'));
 const SETTINGS = require('./lib/settings.json');
 const MYSQL = require('./lib/mySql.json');
 const FOLDER = require('./lib/folder.json');
 const { log } = require('console');
+
+let reloadTimeout = null;
+const watcher = fs.watch('./lib/menuDynamic.json', (eventType) => {
+	if (eventType === 'change') {
+		try {
+			clearTimeout(reloadTimeout);
+			reloadTimeout = setTimeout(() => {
+				console.warn('menuDynamic.json has changed, reloading...');
+				MENU_DYNAMIC = JSON.parse(fs.readFileSync('./lib/menuDynamic.json', 'utf-8'));
+			}, 1000); // Delay reload by 1 second
+		} catch (err) {
+			console.error(err.message);
+		}
+	}
+});
 
 class SqlTelegramFarm extends utils.Adapter {
 	/**
@@ -50,12 +65,12 @@ class SqlTelegramFarm extends utils.Adapter {
 		this.on('ready', this.onReady.bind(this));
 		this.on('stateChange', this.onStateChange.bind(this));
 		// this.on('objectChange', this.onObjectChange.bind(this));
-		// this.on('message', this.onMessage.bind(this));
+		this.on('message', this.onMessage.bind(this));
 		this.on('unload', this.onUnload.bind(this));
 		this.sql = null;
 		this.docRec = null;
 		this.backup = null;
-		this.web = null;
+		//	this.web = null;
 	}
 
 	/**
@@ -349,8 +364,9 @@ class SqlTelegramFarm extends utils.Adapter {
 		this.log.warn('userMenu: ' + JSON.stringify(userMenu));
 
 		//-----------------------
-		// get the clicked button and validate the input
+		// get the clicked button, validate the input and save it in the cache
 		//-----------------------
+		let verifiedUserInput = null;
 
 		for (const button of userMenu.buttons.flat()) {
 			if (!button || typeof button !== 'object') continue;
@@ -360,7 +376,20 @@ class SqlTelegramFarm extends utils.Adapter {
 				buttonClicked = await this.getMenu(user, MENU._);
 				break;
 			}
-			if ('text' in button) {
+			if ('validate' in button) {
+				const parser = typeParsers[button.validate];
+				if (!parser) {
+					await this.sendTextToUser('Parse user Input "${button.validate}" ist nicht definiert.');
+					return false;
+				}
+				if (parser(command) !== null) {
+					buttonClicked = button;
+					verifiedUserInput = parser(command);
+					break;
+				} else {
+					validInputs.push('Ein Wert vom Typ: "' + button.validate + '"');
+				}
+			} else if ('text' in button) {
 				const buttonText = await this.dynamicTextToString(user, button.text, userCache);
 				if (buttonText == command) {
 					buttonClicked = button;
@@ -368,27 +397,14 @@ class SqlTelegramFarm extends utils.Adapter {
 				} else {
 					validInputs.push('"' + buttonText + '"');
 				}
-			} else if ('validate' in button) {
-				const validator = typeValidators[button.validate];
-				if (!validator) {
-					await this.sendTextToUser('Validate user Input "${button.validate}" ist nicht definiert.');
-					return false;
-				}
-				if (validator(command)) {
-					buttonClicked = button;
-					userCache[userMenuKey] = command;
-					break;
-				} else {
-					validInputs.push('Ein Wert vom Typ: "' + button.validate + '"');
-				}
 			} else if ('generate' in button) {
 				const buttonGenerate = await this.generateNumbers(user, button, userCache);
 				if (buttonGenerate.includes(command)) {
 					buttonClicked = button;
-					userCache[userMenuKey] = command;
+					verifiedUserInput = command;
 					break;
 				} else {
-					validInpus.push('eine Zahl aus dieser Auswahl: ');
+					validInputs.push('eine Zahl aus dieser Auswahl: ');
 					for (const btn in buttonGenerate) {
 						validInputs.push('"' + buttonGenerate[btn] + '", ');
 					}
@@ -398,7 +414,7 @@ class SqlTelegramFarm extends utils.Adapter {
 				const arrValues = await this.functions(user, 'list', button.get, userCache);
 				if (arrValues.includes(command)) {
 					buttonClicked = button;
-					userCache[userMenuKey] = command;
+					verifiedUserInput = command;
 					break;
 				} else {
 					validInputs.push('Ein Element aus dieser Auswahl: ');
@@ -419,7 +435,7 @@ class SqlTelegramFarm extends utils.Adapter {
 			}
 		}
 		if (Array.isArray(buttonClicked) && buttonClicked.length === 0) {
-			await this.sendTextToUser(user, 'Ungültige Eingabe. Akzeptierte Eingaben:');
+			await this.sendTextToUser(user, 'Ungültige Eingabe: "' + command + '" Akzeptierte Eingaben:');
 			await this.sendTextToUser(user, validInputs);
 			return;
 		}
@@ -427,14 +443,27 @@ class SqlTelegramFarm extends utils.Adapter {
 
 		//Get a new target menu and handle the instructions inside the clicked button
 
-		if ('target' in buttonClicked) {
+		if ('execute' in buttonClicked) {
+			const resExecute = await this.execute(user, buttonClicked.execute, userCache);
+			if (resExecute === true) {
+				buttonClicked = buttonClicked.execute.true;
+			} else if (resExecute === false) {
+				buttonClicked = buttonClicked.execute.false;
+			} else {
+				return;
+			}
+		}
+		if ('dialog' in buttonClicked) {
+			newUserMenuKey = buttonClicked.dialog;
+			if ('target' in buttonClicked) {
+				userCache.targets.push(buttonClicked.target);
+			} else {
+				await this.sendTextToUser(user, 'Dialog: "' + newUserMenuKey + '" - kein "target" im Button definiert');
+			}
+		} else if ('target' in buttonClicked) {
 			newUserMenuKey = buttonClicked.target;
 		} else if (Array.isArray(userCache?.targets) && userCache?.targets.length > 0) {
 			newUserMenuKey = userCache.targets.shift();
-		}
-
-		if ('execute' in buttonClicked) {
-			await this.functions(user, 'execute', buttonClicked.execute, userCache);
 		}
 
 		if ('clear-cache' in buttonClicked) {
@@ -443,30 +472,49 @@ class SqlTelegramFarm extends utils.Adapter {
 		if ('setCache' in buttonClicked) {
 			const entries = Array.isArray(buttonClicked.setCache) ? buttonClicked.setCache : [buttonClicked.setCache];
 			for (const entry of entries) {
-				const key = entry?.key ? entry.key : userMenuKey;
+				if (!entry) continue;
+				if (typeof entry === 'string') {
+					userCache[entry] = verifiedUserInput;
+					verifiedUserInput = null;
+					continue;
+				}
+				if (typeof entry !== 'object') {
+					continue;
+				}
+				const hasKey = typeof entry.key === 'string' && entry.key.startsWith('/');
+				const hasValue = 'value' in entry;
+				const slashKey = Object.keys(entry).find((k) => k.startsWith('/'));
 
-				if (entry?.value !== undefined) {
-					userCache[key] = await this.dynamicTextToString(user, entry.value, userCache);
+				if (hasKey && hasValue) {
+					userCache[entry.key] = await this.dynamicTextToString(user, entry.value, userCache);
+				} else if (hasKey && verifiedUserInput !== null) {
+					userCache[entry.key] = verifiedUserInput;
+					verifiedUserInput = null;
+				} else if (hasValue) {
+					userCache[userMenuKey] = await this.dynamicTextToString(user, entry.value, userCache);
+				} else if (slashKey) {
+					userCache[slashKey] = await this.dynamicTextToString(user, entry[slashKey], userCache);
 				} else if (entry?.getCache !== undefined) {
 					const parameters = entry?.parameters ? entry.parameters : {};
-					const namespace = entry?.namespace ? entry.namespace : '';
+					const namespace = entry?.namespace ? entry.namespace : MENU._;
+					this.log.error(
+						'getCache: parameters: "' +
+							JSON.stringify(parameters) +
+							'" Cache: "' +
+							JSON.stringify(userCache) +
+							'"',
+					);
 					for (const paramKey in parameters) {
 						parameters[paramKey] = await this.dynamicTextToString(user, parameters[paramKey], userCache);
 					}
-					const cacheResult = await this.sql.getCache(
-						user,
-						entry.getCache,
-						entry?.parameters ? entry.parameters : {},
-					);
+					this.log.error('getCache: parameters: "' + JSON.stringify(parameters) + '"');
+					const cacheResult = await this.sql.getCache(user, entry.getCache, parameters);
 					for (const entry in cacheResult) {
 						userCache[namespace + entry] = cacheResult[entry];
 					}
 					this.log.warn('getCache: cacheResult: "' + JSON.stringify(cacheResult) + '"');
 					this.log.warn('getCache: userCache: "' + JSON.stringify(userCache) + '"');
 					this.log.warn('getCache: parameters: "' + JSON.stringify(parameters) + '"');
-				} else if (entry?.key !== undefined) {
-					userCache[entry.key] = command;
-					break;
 				} else {
 					await this.sendTextToUser(
 						user,
@@ -475,6 +523,11 @@ class SqlTelegramFarm extends utils.Adapter {
 				}
 			}
 		}
+		if (verifiedUserInput !== null) {
+			//If setCache is not present in the button, but there is a input to cache
+			userCache[userMenuKey] = verifiedUserInput;
+		}
+
 		if ('deleteCache' in buttonClicked) {
 			const deleteCaches = Array.isArray(buttonClicked.deleteCache)
 				? buttonClicked.deleteCache
@@ -1998,6 +2051,59 @@ class SqlTelegramFarm extends utils.Adapter {
 				);
 		}
 	}
+
+	async onMessage(obj) {
+		// Prüfen, ob ein gültiges Nachrichten-Objekt mit Befehl vorliegt
+		if (typeof obj === 'object' && obj.message) {
+			if (obj.command === 'berechne') {
+				try {
+					const wert = obj.message.wert;
+
+					// Eigentliche Logik ausführen
+					const ergebnis = await this.verarbeiteWebKlick(wert);
+
+					// Ergebnis an web.js zurücksenden
+					if (obj.callback) {
+						this.sendTo(obj.from, obj.command, ergebnis, obj.callback);
+					}
+				} catch (err) {
+					this.log.error(`Fehler bei Befehl 'berechne': ${err.message}`);
+
+					// Fehler sauber an web.js zurückgeben (triggert dort HTTP 500)
+					if (obj.callback) {
+						this.sendTo(obj.from, obj.command, { error: err.message }, obj.callback);
+					}
+				}
+			}
+		}
+	}
+	/**
+	 * DIESE FUNKTION WIRD DIREKT VON DER LIB/WEB.JS AUFGERUFEN
+	 *
+	 */
+	async verarbeiteWebKlick(wert) {
+		this.log.info(`Webseite hat die API getriggert. Übergebener Wert: "${wert}"`);
+
+		try {
+			// 1. Deine eigentliche Logik im Backend
+			const zeitstempel = new Date().toLocaleTimeString('de-DE');
+			const bereinigterWert = String(wert || '').trim();
+
+			let verarbeiteterText = '';
+			if (bereinigterWert === '') {
+				verarbeiteterText = `[${zeitstempel}] Du hast ein leeres Feld abgeschickt!`;
+			} else {
+				verarbeiteterText = `[${zeitstempel}] Backend-Erfolg! Du hast gesendet: "${bereinigterWert.toUpperCase()}"`;
+			}
+
+			// 3. Ergebnis direkt per return an onMessage -> web.js -> Browser zurückgeben
+			return verarbeiteterText;
+		} catch (error) {
+			this.log.error(`Fehler bei verarbeiteWebKlick: ${error.message}`);
+			return 'Fehler bei der internen Verarbeitung im Adapter-Backend.';
+		}
+	}
+
 	// If you need to accept messages in your adapter, uncomment the following block and the corresponding line in the constructor.
 	// /**
 	//  * Some message was sent to this instance over message box. Used by email, pushover, text2speech, ...
@@ -2031,65 +2137,105 @@ class SqlTelegramFarm extends utils.Adapter {
 		text = Array.isArray(text) ? text : [text];
 		let returnString = '';
 		if (text.length === 1 && typeof text[0] === 'string') {
-			return text[0];
-		}
-		if (DEBUG) {
-			await this.sendTextToUser(user, 'dynamicTextToString: ' + JSON.stringify(text));
-		}
-
-		if (!Array.isArray(text)) {
+			returnString = text[0];
+		} else if (!Array.isArray(text)) {
 			this.sendMenuToUser(
 				user,
 				'dynamicTextToString: Der Text ist kein array [] : "' + JSON.stringify(text) + '"',
 			);
-			return 'invalid array';
-		}
-		for (const item of text) {
-			if ('string' in item) {
-				returnString += item.string;
-			} else if ('cache' in item) {
-				if (item.cache in cache) {
-					returnString += cache[item.cache];
+			returnString = 'invalid array';
+		} else {
+			for (const item of text) {
+				if ('string' in item) {
+					returnString += item.string;
+				} else if ('cache' in item) {
+					if (item.cache in cache) {
+						returnString += cache[item.cache];
+					} else {
+						this.log.error('dynamicTextToString: cache "' + item.cache + '" not found in cache');
+						await this.sendTextToUser(
+							user,
+							'dynamicTextToString: cache "' + item.cache + '" not found in cache',
+						);
+					}
+				} else if ('function' in item) {
+					returnString += await this.functions(user, 'string', item.function, cache);
 				} else {
-					this.log.error('dynamicTextToString: cache "' + item.cache + '" not found in cache');
 					await this.sendTextToUser(
 						user,
-						'dynamicTextToString: cache "' + item.cache + '" not found in cache',
+						'dynamicTextToString: kein gültiges Keywort gefunden in: "' + text + '"',
 					);
+					await this.sendTextToUser(user, 'Gültige Keywörter: "text, "cache", "function"');
 				}
-			} else if ('function' in item) {
-				returnString += await this.functions(user, 'string', item.function, cache);
+			}
+		}
+		return String(returnString).replace(/\s+/g, ' ').trim();
+	}
+
+	async execute(user, exCommand, cache) {
+		await this.sendTextToUser(user, 'execute: "' + JSON.stringify(exCommand) + '"');
+		let executeSuccessful = false;
+		if (!exCommand) {
+			await this.sentTextToUser(user, 'execute: Kein Wert angegeben. Es muss ein Objekt sein.');
+			return null;
+		} else if (typeof exCommand === 'string') {
+			await this.sendTextToUser(
+				user,
+				'execute: ungültiger Wert vom Typ String. Es muss ein Objekt sein: "' + exCommand + '"',
+			);
+			return null;
+		} else if (Array.isArray(exCommand)) {
+			await this.sendTextToUser(user, 'execute: Mehrere Befehle nicht erlaubt (noch nicht programmiert)');
+			return null;
+		} else if (typeof exCommand === 'object') {
+			const exNamespace = 'namespace' in exCommand ? exCommand.namespace : MENU._;
+
+			if ('sql' in exCommand) {
+				await this.sendTextToUser(user, 'Namespace:' + exNamespace + JSON.stringify(cache));
+				await this.sendTextToUser(user, JSON.stringify(getNamespace(exNamespace, cache)));
+				if (await this.sql.execute(user, exCommand.sql, getNamespace(exNamespace, cache))) {
+					executeSuccessful = true;
+				}
 			} else {
 				await this.sendTextToUser(
 					user,
-					'dynamicTextToString: kein gültiges Keywort gefunden in: "' + text + '"',
+					'execute: Kein erlaubter Typ angegeben (sql): "' + JSON.stringify(exCommand) + '"',
 				);
-				await this.sendTextToUser(user, 'Gültige Keywörter: "text, "cache", "function"');
 			}
-		}
-		if (DEBUG) {
-			await this.sendTextToUser(user, 'dynamicTextToString - Result: "' + returnString + '"');
-		}
-		return returnString;
-	}
 
+			if ('true' in exCommand && executeSuccessful) {
+				return true;
+			} else if ('false' in exCommand && !executeSuccessful) {
+				return false;
+			} else {
+				await this.sendTextToUser(
+					user,
+					'execute: Befehl ausgeführt, aber kein "true" und "false" im execute-Object gefunden. "execute": "' +
+						JSON.stringify(exCommand) +
+						'"',
+				);
+				return null;
+			}
+		} else {
+			await this.sendTextToUser(
+				user,
+				'execute: Kein erlaubter Typ angegeben (object): "' + JSON.stringify(exCommand) + '"',
+			);
+		}
+		return null;
+	}
 	async functions(user, type, func, cache) {
 		const match = func.trim().match(/^([a-zA-Z_$][a-zA-Z0-9_$]*)\((.*)\)$/);
-		/////////////////////////////////////////////////////////////////////////////////////////////////////////////////		xyc(;
-		if (!match) {
-			await this.sendTextToUser(user, "Funktion kann nicht gelesen werden: '" + func + "'");
-			//return '';
-		}
 
 		const name = match ? match[1] : func;
 		const argsString = match ? match[2].trim() : '';
 		const params = argsString === '' ? [] : argsString.split(',').map((p) => p.trim());
-		await this.sendTextToUser(user, 'function - name:' + JSON.stringify(name));
-		await this.sendTextToUser(user, 'function - params:' + JSON.stringify(params));
+		await this.sendTextToUser(user, 'function - name: "' + JSON.stringify(name) + '"');
+		await this.sendTextToUser(user, 'function - params: "' + JSON.stringify(params) + '"');
 		switch (type) {
 			case 'string': {
 				let returnString = '';
-				switch (func) {
+				switch (name) {
 					case 'createDateMod': {
 						const date = new Date(Date.now());
 						date.setDate(date.getDate() + Number(params[2]) || 0);
@@ -2134,22 +2280,6 @@ class SqlTelegramFarm extends utils.Adapter {
 						break;
 				}
 				return returnString;
-			}
-
-			case 'execute': {
-				switch (name) {
-					case 'sql': {
-						await this.sql.execute(user, params[0], cache);
-						break;
-					}
-					default:
-						await this.sendTextToUser(
-							user,
-							'functions - Name: "' + name + '" nicht gefunden im type "execute"',
-						);
-						break;
-				}
-				break;
 			}
 			default:
 				await this.sendTextToUser(user, 'functions - Name: "' + name + '"');
@@ -2345,42 +2475,31 @@ class SqlTelegramFarm extends utils.Adapter {
 		return Object.keys(files ? files : '').length;
 	}
 
-	/**
-	 * DIESE FUNKTION WIRD DIREKT VON DER LIB/WEB.JS AUFGERUFEN
-	 *
-	 * @param {string} parameter Der Wert, den der User im Textfeld eingegeben hat
-	 * @param {function} callback Die Rückgabetext-Funktion an die Web-Extension
-	 */
-	async verarbeiteWebKlick(parameter, callback) {
-		this.log.info(`Webseite hat die API getriggert. Übergebener Wert: "${parameter}"`);
-
-		try {
-			// 1. Hier passiert deine eigentliche Logik im Backend.
-			// Du kannst Daten berechnen, andere Geräte steuern oder APIs abfragen.
-			const zeitstempel = new Date().toLocaleTimeString('de-DE');
-
-			let verarbeiteterText = '';
-			if (parameter.trim() === '') {
-				verarbeiteterText = `[${zeitstempel}] Du hast ein leeres Feld abgeschickt!`;
-			} else {
-				verarbeiteterText = `[${zeitstempel}] Backend-Erfolg! Du hast gesendet: "${parameter.toUpperCase()}"`;
-			}
-
-			// 2. Optional: Das Ergebnis zusätzlich in einem ioBroker-Datenpunkt speichern
-			await this.setStateAsync('letztesErgebnis', { val: verarbeiteterText, ack: true });
-
-			// 3. WICHTIG: Das Ergebnis an den Callback übergeben.
-			// Die lib/web.js empfängt dies und sendet es als JSON an den Browser zurück.
-			callback(verarbeiteterText);
-		} catch (error) {
-			this.log.error(`Fehler bei verarbeiteWebKlick: ${error.message}`);
-			callback('Fehler bei der internen Verarbeitung im Adapter-Backend.');
-		}
-	}
-
 	// #endregion
 }
 
+function getNamespace(newNamespace, cache) {
+	if (cache && typeof cache === 'object' && !Array.isArray(cache)) {
+		const cleanPrefix = String(newNamespace || '')
+			.trim()
+			.replace(/^\/+|\/+$/g, '');
+		const returnCache = {};
+
+		for (const [key, value] of Object.entries(cache)) {
+			const cleanKey = key.trim().replace(/^\/+/, '');
+
+			// Prüft, ob der Key exakt zum Namespace gehört
+			if (cleanKey === cleanPrefix || cleanKey.startsWith(cleanPrefix + '/')) {
+				const shortKey = cleanKey.slice(cleanPrefix.length).replace(/^\/+/, '');
+				returnCache[shortKey] = value;
+			}
+		}
+
+		return returnCache;
+	}
+
+	return null;
+}
 function createDateMod(yearMod, monthMod, dayMod) {
 	const date = new Date(Date.now());
 	date.setDate(date.getDate() + dayMod);
@@ -2513,49 +2632,68 @@ function resetAccount(user, userCache) {
 	userCache[MENU.MASTER_DATA.ACCOUNT.EDIT.STATE._] = 'BY';
 	return userCache;
 }
-// Kleine Hilfsfunktion: Wandelt Strings (auch mit Komma wie "12,5") sicher in eine Zahl um
+// Hilfsfunktion: Extrahiert die erste Zahl (inkl. Vorzeichen und Punkt/Komma) als echte JS-Number
 const parseNum = (val) => {
-	if (typeof val !== 'string' || val.trim() === '') return NaN;
-	return Number(val.trim().replace(',', '.'));
+	if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+	if (typeof val !== 'string') return null;
+
+	const match = val.match(/[+-]?\d+(?:[.,]\d+)?/);
+	if (!match) return null;
+
+	const num = Number(match[0].replace(',', '.'));
+	return Number.isFinite(num) ? num : null;
 };
-const typeValidators = {
-	// Text & Formate
-	string: (val) => typeof val === 'string' && val.trim().length > 0, // Nicht-leerer Text
-
-	// Ganzzahlen (Integer)
-	int: (val) => /^-?\d+$/.test(val.trim()), // z. B. "-5", "0", "42"
-	intPositive: (val) => /^[1-9]\d*$/.test(val.trim()), // z. B. "1", "42" (ohne 0)
-	uint: (val) => /^\d+$/.test(val.trim()), // z. B. "0", "1", "42"
-
-	// Kommazahlen & allgemeine Zahlen (akzeptiert Punkt und Komma)
-	number: (val) => Number.isFinite(parseNum(val)), // z. B. "42", "-3.5", "12,5"
-	float: (val) => {
-		const str = String(val).trim();
-		const num = parseNum(val);
-
-		// Nachkommateil ([.,]\d+)? ist jetzt optional
-		const istGueltigeZahl = /^[+-]?\d+([.,]\d+)?$/.test(str);
-
-		return Number.isFinite(num) && istGueltigeZahl;
+const typeParsers = {
+	// Text & Formate -> gibt getrimmten String oder null zurück
+	string: (val) => {
+		if (typeof val !== 'string') return null;
+		const trimmed = val.trim();
+		if (trimmed.toLowerCase() === 'leer') return '-';
+		return trimmed.length > 0 ? trimmed : null;
 	},
+
+	// Ganzzahlen (Integer) -> gibt echte Ganzzahl (number) oder null zurück
+	int: (val) => {
+		const match = String(val).match(/(?:^|[^\d.,-])(-?\d+)(?![\d.,])/);
+		return match ? Number(match[1]) : null; // z. B. "Wert: -5%" -> -5 | "15,5%" -> null
+	},
+	intPositive: (val) => {
+		const match = String(val).match(/(?:^|[^\d.,-])([1-9]\d*)(?![\d.,])/);
+		return match ? Number(match[1]) : null; // z. B. "15%" -> 15 | "0%" -> null
+	},
+	uint: (val) => {
+		const match = String(val).match(/(?:^|[^\d.,-])(\d+)(?![\d.,])/);
+		return match ? Number(match[1]) : null; // z. B. "0%" -> 0 | "-5" -> null
+	},
+
+	// Kommazahlen & allgemeine Zahlen -> gibt bereinigte Number zurück
+	number: (val) => parseNum(val), // z. B. "12,5%" -> 12.5
+	float: (val) => parseNum(val), // z. B. "-3,5 °C" -> -3.5
+
 	floatPositive: (val) => {
-		// > 0 (z. B. "0,5", "10")
 		const num = parseNum(val);
-		return Number.isFinite(num) && num > 0;
-	},
-	floatNonNegative: (val) => {
-		// >= 0 (z. B. "0", "12,5")
-		const num = parseNum(val);
-		return Number.isFinite(num) && num >= 0;
-	},
-	percentage: (val) => {
-		// "0" bis "100"
-		const num = parseNum(val);
-		return Number.isFinite(num) && num >= 0 && num <= 100;
+		return num !== null && num > 0 ? num : null; // z. B. "0,5 kg" -> 0.5
 	},
 
-	// Booleans als Text
-	boolean: (val) => ['true', 'false', '1', '0', 'ja', 'nein'].includes(val.trim().toLowerCase()),
+	floatNonNegative: (val) => {
+		const num = parseNum(val);
+		return num !== null && num >= 0 ? num : null; // z. B. "0%" -> 0
+	},
+
+	percentage: (val) => {
+		const num = parseNum(val);
+		return num !== null && num >= 0 && num <= 100 ? num : null; // z. B. "ca. 15,5%" -> 15.5
+	},
+
+	// Booleans -> gibt echtes true / false oder null zurück
+	boolean: (val) => {
+		if (typeof val === 'boolean') return val;
+		const match = String(val).match(/\b(true|false|1|0|ja|nein)\b/i);
+		if (!match) return null;
+
+		const token = match[1].toLowerCase();
+		return ['true', '1', 'ja'].includes(token); // "Antwort: ja" -> true | "Status: 0" -> false
+	},
 };
 
 if (require.main !== module) {

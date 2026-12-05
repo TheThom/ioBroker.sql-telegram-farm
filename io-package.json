@@ -133,6 +133,7 @@
 			}
 		},
 		"webExtension": "lib/web.js",
+		"messagebox": true,
 		"platform": "Javascript/Node.js",
 		"icon": "sql-telegram-farm.png",
 		"enabled": true,
@@ -189,7 +190,7 @@
 			"maintenanceReminderInterval": 7,
 			"maintenanceReminderHour": ""
 		},
-		"webInstrance": "*"
+		"webInstance": "*"
 	},
 	"objects": [],
 	"instanceObjects": [
