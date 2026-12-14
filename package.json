@@ -29,6 +29,7 @@
     "dropbox": "^10.34.0",
     "isomorphic-fetch": "^3.0.0",
     "mysql2": "^3.14.2",
+    "ajv": "^8.17.1",
     "node-schedule": "^2.1.1",
     "npm-check": "^3.2.10"
   },

@@ -1,11 +1,10 @@
 {
 	"/": {
 		"title": "Hauptmenü",
-		"_escape": "/",
-		"clear-cache": true,
 		"buttons": [
 			{ "text": "Brennholz", "target": "/firewood" },
-			{ "text": "Maschinen", "target": "/machines" }
+			{ "text": "Maschinen", "target": "/machines" },
+			{ "text": "Test", "target": "/test" }
 		]
 	},
 	"/firewood": {
@@ -23,7 +22,7 @@
 				"text": "Neues Brennholz",
 				"target": "/firewood/new/overview",
 				"setCache": [
-					{ "/firewood/nr": "" },
+					{ "/firewood/newNr": "" },
 					{ "/firewood/typ": "" },
 					{ "/firewood/amount": "" },
 					{ "/firewood/location": "" },
@@ -35,52 +34,14 @@
 			{ "text": "Brennholz bearbeiten", "target": "/firewood/edit" }
 		]
 	},
-	"/firewood/newSequence": {
-		"sequence": {
-			"dialoges": [
-				"/firewood/new/nr",
-				"/firewood/amount",
-				"/firewood/type",
-				"/firewood/date",
-				"/firewood/new/location",
-				"/firewood/new/notes"
-			],
-			"target": "/review"
-		}
-	},
-	"/firewood/newsdfdf": {
-		"dialog": "/firewood/new/number",
-		"target": "/firewood/new/amount"
-	},
-	"/firewood/new/amount": {
-		"dialog": "/firewood/amount",
-		"target": "/firewood/new/type"
-	},
-	"/firewood/new/type": {
-		"dialog": "/firewood/type",
-		"target": "/firewood/new/date"
-	},
-	"/firewood/new/date": {
-		"dialog": "/firewood/date",
-		"target": "/firewood/new/location"
-	},
-	"/firewood/new/location": {
-		"dialog": "/firewood/location",
-		"target": "/firewood/new/notes"
-	},
-	"/firewood/new/notes": {
-		"dialog": "/firewood/notes",
-		"target": "/firewood/new/review"
-	},
 	"/firewood/newNr": {
 		"title": "Welche Nummer wurde angebracht?",
 		"buttons": [
 			{
 				"getList": {
-					"sql": "firewood.unUsedNumbers",
-					"namespace": "/firewood/"
+					"sql": "firewood.unUsedNumbers"
 				},
-				"setCache": "/firewood/newNr",
+				"setCache": "/firewood/nr",
 				"columns": 5
 			},
 			{ "text": "zurück", "target": "/firewood" }
@@ -118,7 +79,7 @@
 			},
 			{
 				"text": [{ "string": "Datum: " }, { "cache": "/firewood/dateMod" }],
-				"dialog": { "target": "/firewood/date" },
+				"dialog": { "target": "/selectDate", "namespace": "/firewood" },
 				"target": "/firewood/new/overview"
 			},
 			{
@@ -134,9 +95,9 @@
 						"namespace": "/firewood/"
 					},
 					"target": "/firewood",
-					"clear-cache": true
+					"clearCache": "all"
 				},
-				{ "text": "Abbruch", "target": "/firewood", "clear-cache": true }
+				{ "text": "Abbruch", "target": "/firewood", "clearCache": "all" }
 			]
 		]
 	},
@@ -148,14 +109,15 @@
 				"target": "/firewood/edit/overview",
 				"setCache": [
 					{ "key": "/firewood/edit/nr" },
-					{ "key": "/firewood/edit/dateMod", "value": { "function": "createDateMod(0,0,0)" } },
 					{
 						"getDataset": {
 							"sql": "firewood.datasetByNumber",
-							"parameters": { "nr": { "cache": "edit/nr" } },
+							"parameters": { "nr": { "cache": "/firewood/edit/nr" } },
 							"namespace": "/firewood/"
 						}
-					}
+					},
+					{ "key": "/firewood/lastMod", "value": { "cache": "/firewood/dateMod" } },
+					{ "key": "/firewood/dateMod", "value": [{ "function": "createDateMod(0,0,0)" }] }
 				],
 
 				"columns": 3
@@ -164,7 +126,7 @@
 		]
 	},
 	"/firewood/edit/overview": {
-		"title": "Brennholz Bearbeiten",
+		"title": [{ "string": "Brennholz bearbeiten - letzte Änderung: " }, { "cache": "/firewood/lastMod" }],
 		"buttons": [
 			[
 				{ "text": [{ "string": "Id: " }, { "cache": "/firewood/id" }], "target": "/firewood/edit/overview" },
@@ -174,34 +136,35 @@
 				},
 				{
 					"text": [{ "string": "Art:" }, { "cache": "/firewood/typ" }],
-					"dialog": { "target": "/firewood/typ", "namespace": "/firewood/" },
+					"dialog": { "target": "/firewood/typ" },
 					"target": "/firewood/edit/overview"
 				}
 			],
 			{
 				"text": [{ "string": "Menge: " }, { "cache": "/firewood/amount" }, { "string": " [Ster]" }],
-				"dialog": { "target": "/firewood/amount", "namespace": "/firewood/" },
+				"dialog": { "target": "/firewood/amount" },
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Lagerort: " }, { "cache": "/firewood/location" }],
-				"dialog": { "target": "/firewood/location", "namespace": "/firewood/" },
+				"dialog": { "target": "/firewood/location" },
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Notizen: " }, { "cache": "/firewood/notes" }],
-				"dialog": { "target": "/firewood/notes", "namespace": "/firewood/" },
+				"dialog": { "target": "/firewood/notes" },
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Geändert am: " }, { "cache": "/firewood/dateMod" }],
-				"dialog": { "target": "/firewood/date" },
-				"namespace": "/firewood/",
+				"dialog": { "target": "/selectDate", "namespace": "/firewood" },
+				"setCache": { "key": "/firewood/dateMod", "value": { "cache": "/firewood/selectDate" } },
+				"deleteCache": "/firewood/selectDate",
 				"target": "/firewood/edit/overview"
 			},
 			{
 				"text": [{ "string": "Feuchtigkeit: " }, { "cache": "/firewood/humidity" }, { "string": "%" }],
-				"dialog": { "target": "/firewood/humidity", "namespace": "/firewood/" },
+				"dialog": { "target": "/firewood/humidity" },
 				"target": "/firewood/edit/overview"
 			},
 			{ "text": "auflösen", "target": "/firewood/edit/delete" },
@@ -215,7 +178,7 @@
 					},
 					"target": "/firewood"
 				},
-				{ "text": "Abbrechen", "target": "/firewood", "clear-cache": true }
+				{ "text": "Abbrechen", "target": "/firewood", "clearCache": "all" }
 			]
 		]
 	},
@@ -259,10 +222,7 @@
 			{ "text": "zurück" }
 		]
 	},
-	"/firewood/date": {
-		"title": "Wann wurde das Holz gemacht?",
-		"dialog": { "target": "/selectDate", "namespace": "/firewood/date/" }
-	},
+
 	"/firewood/location": {
 		"title": "Wo wird das Holz gelagert?",
 		"buttons": [{ "getList": { "sql": "firewood.validLocations" } }, { "text": "zurück" }]
@@ -284,7 +244,59 @@
 	},
 
 	"/machines": {
-		"buttons": [{ "text": "zurück", "target": "/" }]
+		"title": "Maschinen",
+		"buttons": [
+			{
+				"getList": { "sql": "machines.category" },
+				"setCache": "/machine/category",
+				"target": "/machine/names"
+			},
+			{ "text": "Auswertung - noch nicht programmiert", "target": "/machines" },
+			{ "text": "Hauptmenü", "clearCache": "all", "target": "/" }
+		]
+	},
+	"/machine/names": {
+		"title": "Maschine",
+		"buttons": [
+			{
+				"getList": {
+					"sql": "machine.category.getNames",
+					"parameters": { "category": { "cache": "/machine/category" } }
+				},
+				"setCache": "machine/name",
+				"target": "/machine/overview"
+			},
+			{ "text": "zurück", "deleteCache": "/machine/category", "target": "/machines" }
+		]
+	},
+	"/machine/overview": {
+		"title": [{ "cache": "/machine/category" }, { "string": " - Verwendung in Stunden" }],
+		"buttons": [
+			{
+				"generate": { "start": 0.5, "end": 30, "step": 0.5 },
+				"columns": 4,
+				"validate": "uint",
+				"execute": { "sql": "machine.addUse", "parameters": { "name": { "cache": "/machine/name" } } },
+				"clearCache": "all",
+				"target": "/machines"
+			},
+			{
+				"text": "Historie",
+				"execute": {
+					"sql": "machine.getHistory",
+					"parameters": { "machine": "/machine/name" }
+				},
+				"target": "/machine/overview"
+			},
+			{ "text": "Wartung", "target": "/machine/maintenance" },
+			{ "text": "Zurück", "deleteCache": "/machine", "target": "/machine" },
+			{ "text": "Abbruch", "clearCache": "all", "target": "machines" }
+		]
+	},
+	"/machine/maintenance": { "title": "Wartung", "buttons": [{ "text": "zurück", "target": "/machine/overview" }] },
+	"/machinesCategory": {
+		"title": "Maschinen Gruppe",
+		"buttons": [{ "getList": { "sql": "machines.category" } }, { "text": "zurück" }]
 	},
 
 	"/selectDate": {
@@ -321,7 +333,6 @@
 			{ "text": "zurück", "target": "/selectDate/year" }
 		]
 	},
-	"title": "Tag",
 	"/selectDate/day": {
 		"title": "Tag",
 		"buttons": [
@@ -329,19 +340,69 @@
 				"generate": { "start": 1, "end": 31, "step": 1 },
 				"columns": 4,
 				"validate": "uint",
-				"setCache": {
-					"key": "/selectDate",
-					"value": [
-						{ "cache": "/selectDate/year" },
-						{ "string": "-" },
-						{ "cache": "/selectDate/month" },
-						{ "string": "-" },
-						{ "cache": "/selectDate/day" }
-					]
-				},
+				"setCache": [
+					"/selectDate/day",
+					{
+						"key": "/selectDate",
+						"value": [
+							{ "cache": "/selectDate/year" },
+							{ "string": "-" },
+							{ "cache": "/selectDate/month" },
+							{ "string": "-" },
+							{ "cache": "/selectDate/day" }
+						]
+					}
+				],
 				"deleteCache": ["/selectDate/year", "/selectDate/month", "/selectDate/day"]
 			},
 			{ "text": "zurück", "target": "/selectDate/month" }
+		]
+	},
+
+	"/test": {
+		"title": "test",
+		"buttons": [
+			{
+				"text": "Rechnung",
+				"setCache": { "value": "enteredRechnung" },
+				"dialog": { "target": "/testRechnung", "namespace": "/Rechnung" },
+				"target": "/test"
+			}
+		]
+	},
+	"/testRechnung": {
+		"title": "Dialog Rechnung",
+		"buttons": [
+			{
+				"text": "Dialog Kunde",
+				"dialog": { "target": "/testKunde", "namespace": "/Rechnung/Kunde" },
+				"target": "/test/Rechnung"
+			},
+			{
+				"text": "Select Amount",
+				"dialog": { "target": "/testSelectAmount", "namespace": "/Rechnung" },
+				"target": "/testRechnung"
+			}
+		]
+	},
+	"/testSelectAmount": {
+		"buttons": [
+			{
+				"generate": { "start": 1, "end": 12, "step": 1 },
+				"columns": 3,
+				"validate": "uint",
+				"target": "/selectDate/day"
+			},
+			{ "text": "zurück" }
+		]
+	},
+	"/testKunde": {
+		"buttons": [
+			{ "text": "KundeA", "setCache": "/KundenNr", "target": "/testKunde" },
+			{ "text": "KundeB", "setCache": "/KundenNr", "target": "/testKunde" },
+			{ "text": "KundeC", "setCache": "/KundenNr", "target": "/testKunde" },
+			{ "text": "KundeE", "setCache": "/KundenNr", "target": "/testKunde" },
+			{ "text": "zurück" }
 		]
 	}
 }

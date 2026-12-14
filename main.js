@@ -1,5 +1,9 @@
 'use strict';
 
+//Wenn man aus einem Dialog zurück kommt, werden die Befehle (setCache usw. nicht abgearbeitet.)
+//Gespeichertes Target im dialog Cache vermerken
+//Bei der Rückkehr in das menü, das den Dialog aufgerufen hat: Das menü nochmal bearbeiten, aber ohne der Dialog Funktion
+
 /*
  * Created with @iobroker/create-adapter v2.6.5
  */
@@ -32,25 +36,19 @@ const docRec = require('./lib/documentRecognition');
 const backup = require('./lib/backup');
 //const web = require('./lib/web');
 const MENU = require('./lib/menu.json');
-let MENU_DYNAMIC = JSON.parse(fs.readFileSync('./lib/menuDynamic.json', 'utf-8'));
+const MENU_DYNAMIC_DEFAULT = { '/': { title: 'Ungültige JSON', buttons: [{ text: 'Keine Optionen', target: '/' }] } };
+let MENU_DYNAMIC = MENU_DYNAMIC_DEFAULT;
 const SETTINGS = require('./lib/settings.json');
 const MYSQL = require('./lib/mySql.json');
 const FOLDER = require('./lib/folder.json');
 
-let reloadTimeout = null;
-const watcher = fs.watch('./lib/menuDynamic.json', (eventType) => {
-	if (eventType === 'change') {
-		try {
-			clearTimeout(reloadTimeout);
-			reloadTimeout = setTimeout(() => {
-				console.warn('menuDynamic.json has changed, reloading...');
-				MENU_DYNAMIC = JSON.parse(fs.readFileSync('./lib/menuDynamic.json', 'utf-8'));
-			}, 1000); // Delay reload by 1 second
-		} catch (err) {
-			console.error(err.message);
-		}
-	}
-});
+const Ajv = require('ajv/dist/2020');
+const schema = require('./lib/menuVerification.json');
+
+console.log('Pfad:', require.resolve('./lib/menuVerification.json'));
+console.log('Keys:', Object.keys(schema));
+const ajv = new Ajv({ allErrors: true });
+const validate = ajv.compile(schema);
 
 class SqlTelegramFarm extends utils.Adapter {
 	/**
@@ -199,6 +197,19 @@ class SqlTelegramFarm extends utils.Adapter {
 
 		await this.updateFileSystem('noUser');
 
+		let reloadTimeout = null;
+		this.watcher = fs.watch('./lib/menuDynamic.json', (eventType) => {
+			if (eventType === 'change') {
+				clearTimeout(reloadTimeout);
+				reloadTimeout = setTimeout(async () => {
+					console.warn('menuDynamic.json has changed, reloading...');
+
+					MENU_DYNAMIC = await this.loadDynamicMenu();
+				}, 1000);
+			}
+		});
+
+		MENU_DYNAMIC = await this.loadDynamicMenu();
 		this.setState('info.connection', true, true);
 	}
 
@@ -333,17 +344,18 @@ class SqlTelegramFarm extends utils.Adapter {
 		const userCacheState = await this.getStateAsync('users.' + user + '.cache');
 		let userCacheComplete = emtyUserCache;
 		let userCacheActual = {};
-		let userDialogPropsActaul = { "namespace:'', target": '' };
+		let userDialogPropsActual = { "namespace:'', target": '' };
 		try {
 			userCacheComplete = userCacheState ? JSON.parse(String(userCacheState.val)) : emtyUserCache;
 			userCacheComplete[MENU.ADMIN._] = userAdmin;
 			userCacheActual = userCacheComplete?.dialogs?.[0]?.cache ?? userCacheComplete?.cache ?? {};
-			userDialogPropsActaul = userCacheComplete?.dialogs?.[0] ?? { "namespace:'', target": '' };
+			userDialogPropsActual = userCacheComplete?.dialogs?.[0] ?? { "namespace:'', target": '' };
 		} catch (err) {
 			this.log.error('prepareRequest: UserCache could not read user Cache ' + err);
 		}
 
-		this.log.debug('userMenu: "' + userMenuKey + '" - userCacheActual: "' + JSON.stringify(userCacheActual) + '"');
+		//		console.debug('userMenu: "' + userMenuKey + '" - userCacheActual:');
+		//		console.debug(userCacheActual);
 		/*
 		const validateInput = await this.validateUserInput(user, userMenuKey, command, userCache); //true, if the input e.g. number is in the correct format. MENU.SPECIAL is handled below.
 		let validInput = false;
@@ -357,13 +369,11 @@ class SqlTelegramFarm extends utils.Adapter {
 			userMenuKey = MENU._;
 			userCacheActual = {};
 			userCacheComplete = emtyUserCache;
-			newUserMenuKey = MENU._;
 		}
 		let userMenu = await this.getMenu(user, userMenuKey);
 		let keyboard = [];
 		const text = [];
 		let validInputs = [];
-		let buttonClicked = [];
 
 		//	this.log.warn('userMenu: ' + JSON.stringify(userMenu));
 
@@ -372,12 +382,12 @@ class SqlTelegramFarm extends utils.Adapter {
 		//-----------------------
 		let verifiedUserInput = null;
 
-		for (const button of userMenu.buttons.flat()) {
+		for (const button of userMenu?.buttons?.flat() ?? []) {
 			if (!button || typeof button !== 'object') continue;
 
-			console.log(newUserMenuKey + '==' + MENU._ + '&&' + '_escape' + 'in' + JSON.stringify(button));
+			//		console.log(newUserMenuKey + '==' + MENU._ + '&&' + '_escape' + 'in' + JSON.stringify(button));
 			if (newUserMenuKey == MENU._) {
-				buttonClicked = await this.getMenu(user, MENU._);
+				newUserMenu = await this.getMenu(user, MENU._);
 				break;
 			}
 			if ('validate' in button) {
@@ -387,7 +397,7 @@ class SqlTelegramFarm extends utils.Adapter {
 					return false;
 				}
 				if (parser(command) !== null) {
-					buttonClicked = button;
+					newUserMenu = button;
 					verifiedUserInput = parser(command);
 					break;
 				} else {
@@ -396,7 +406,7 @@ class SqlTelegramFarm extends utils.Adapter {
 			} else if ('text' in button) {
 				const buttonText = await this.dynamicTextToString(user, button.text, userCacheActual);
 				if (buttonText == command) {
-					buttonClicked = button;
+					newUserMenu = button;
 					break;
 				} else {
 					validInputs.push('"' + buttonText + '"');
@@ -404,7 +414,7 @@ class SqlTelegramFarm extends utils.Adapter {
 			} else if ('generate' in button) {
 				const buttonGenerate = await this.generateNumbers(user, button, userCacheActual);
 				if (buttonGenerate.includes(command)) {
-					buttonClicked = button;
+					newUserMenu = button;
 					verifiedUserInput = command;
 					break;
 				} else {
@@ -423,7 +433,7 @@ class SqlTelegramFarm extends utils.Adapter {
 					);
 					continue;
 				} else if (arrValues.includes(command)) {
-					buttonClicked = button;
+					newUserMenu = button;
 					verifiedUserInput = command;
 					break;
 				} else {
@@ -442,179 +452,221 @@ class SqlTelegramFarm extends utils.Adapter {
 				);
 			}
 		}
-		if (Array.isArray(buttonClicked) && buttonClicked.length === 0) {
+		if (Array.isArray(newUserMenu) && newUserMenu.length === 0) {
 			await this.sendTextToUser(user, 'Ungültige Eingabe: "' + command + '" Akzeptierte Eingaben:');
 			await this.sendTextToUser(user, validInputs);
-			return;
-		}
-		this.log.warn('buttonClicked: ' + JSON.stringify(buttonClicked));
-
-		//Get a new target menu and handle the instructions inside the clicked button
-
-		if ('clear-cache' in buttonClicked) {
-			userCacheActual = {};
-		}
-		if ('setCache' in buttonClicked) {
-			const entries = Array.isArray(buttonClicked.setCache) ? buttonClicked.setCache : [buttonClicked.setCache];
-			for (const entry of entries) {
-				if (!entry) continue;
-				if (typeof entry === 'string') {
-					userCacheActual[entry] = verifiedUserInput;
-					verifiedUserInput = null;
-					continue;
-				}
-				if (typeof entry !== 'object') {
-					continue;
-				}
-				const hasKey = typeof entry.key === 'string' && entry.key.startsWith('/');
-				const hasValue = 'value' in entry;
-				const slashKey = Object.keys(entry).find((k) => k.startsWith('/'));
-
-				if (hasKey && hasValue) {
-					userCacheActual[entry.key] = await this.dynamicTextToString(user, entry.value, userCacheActual);
-				} else if (hasKey && verifiedUserInput !== null) {
-					userCacheActual[entry.key] = verifiedUserInput;
-					verifiedUserInput = null;
-				} else if (hasValue) {
-					userCacheActual[userMenuKey] = await this.dynamicTextToString(user, entry.value, userCacheActual);
-				} else if (slashKey) {
-					userCacheActual[slashKey] = await this.dynamicTextToString(user, entry[slashKey], userCacheActual);
-				} else if (entry?.getDataset !== undefined) {
-					const dictResult = await this.functions(user, 'getDataset', entry.getDataset, userCacheActual);
-					if (!dictResult) {
-						await this.sendTextToUser(
-							user,
-							'SetCache: Fehler beim Abrufen von getDataset: "' + JSON.stringify(entry) + '"',
-						);
-						continue;
-					}
-					const namespace = 'namespace' in entry.getDataset ? entry.getDataset.namespace : '';
-					for (const entry in dictResult) {
-						userCacheActual[namespace + entry] = dictResult[entry];
-					}
-					this.log.warn('setCache: dictResult: "' + JSON.stringify(dictResult) + '"');
-					this.log.warn('setCache: userCacheActual: "' + JSON.stringify(userCacheActual) + '"');
-				} else {
-					await this.sendTextToUser(
-						user,
-						'setCache: Kein "key", "value", "getDataset" oder "/.." gefunden: "' +
-							JSON.stringify(entry) +
-							'"',
-					);
-				}
-			}
-		}
-		if (verifiedUserInput !== null) {
-			//If setCache is not present in the button, but there is a input to cache
-			userCacheActual[userMenuKey] = verifiedUserInput;
-		}
-
-		if ('deleteCache' in buttonClicked) {
-			const deleteCaches = Array.isArray(buttonClicked.deleteCache)
-				? buttonClicked.deleteCache
-				: [buttonClicked.deleteCache];
-			for (const cache of deleteCaches) {
-				if (cache in userCacheActual) {
-					if (DEBUG) {
-						await this.sendTextToUser(
-							user,
-							'deleteCache: "' + cache + '": "' + userCacheActual[cache] + '"',
-						);
-					}
-					delete userCacheActual[cache];
-				} else {
-					await this.sendTextToUser(
-						user,
-						'deleteCache: Cache Eintrag "' + cache + '" existiert nicht im userCache',
-					);
-				}
-			}
-		}
-
-		if ('execute' in buttonClicked) {
-			const resExecute = await this.functions(user, 'execute', buttonClicked.execute, userCacheActual);
-			if (resExecute === null) {
-				return;
-			}
-		}
-		if ('dialog' in buttonClicked) {
-			const dialog = buttonClicked.dialog;
-			if (!(dialog && typeof dialog === 'object' && 'target' in dialog)) {
-				await this.sendTextToUser(
-					user,
-					'Kein "target" im dialog. Button des Aufrufes: "' + JSON.stringify(buttonClicked) + '"',
-				);
-				return;
-			}
-			newUserMenuKey = dialog.target;
-			const cleanDialog = {};
-			const dialogCache = dialog?.parameters ? dialog.parameters : {};
-			for (const paramKey in dialogCache) {
-				dialogCache[paramKey] = await this.dynamicTextToString(user, dialogCache[paramKey], userCacheActual);
-			}
-			cleanDialog.cache = dialogCache;
-			cleanDialog.target = buttonClicked.target;
-			cleanDialog.namespace = dialog.namespace ? dialog.namespace : '';
-			userCacheComplete.dialogs.push(cleanDialog);
-			userCacheActual = dialogCache;
-		} else if ('target' in buttonClicked) {
-			newUserMenuKey = buttonClicked.target;
-		} else if (Array.isArray(userCacheComplete?.dialogs) && userCacheComplete.dialogs.length > 0) {
-			const dialog = userCacheComplete.dialogs.shift();
-			newUserMenuKey = dialog.target;
-
-			const newUserCacheActual = userCacheComplete.dialogs[0]
-				? userCacheComplete.dialogs[0]?.cache
-				: userCacheComplete.cache;
-			await this.sendTextToUser(user, 'userCacheActual: "' + JSON.stringify(userCacheActual) + '"');
-			for (const [key, value] of Object.entries(userCacheActual)) {
-				newUserCacheActual[(dialog?.namespace ?? '') + key] = value;
-			}
-			await this.sendTextToUser(user, 'newUserCacheActual: "' + JSON.stringify(newUserCacheActual) + '"');
-			await this.sendTextToUser(user, 'newUserCacheActual: "' + JSON.stringify(newUserCacheActual) + '"');
-			userCacheActual = newUserCacheActual;
-
-			//			await this.sendTextToUser(user, 'userCacheActual: "' + JSON.stringify(userCacheActual));
+			newUserMenuKey = userMenuKey;
 		} else {
-			await this.sendTextToUser(
-				user,
-				'Fehlender Key in Button:' +
-					JSON.stringify(buttonClicked) +
-					'" - Gültige Werte: "dialog", "target" oder Wert aus dem user Cache "dialogs"',
-			);
-		}
+			//Handle the instructions inside the clicked button (or a nested dialog (DoWhile))
 
+			let attempts = 0;
+			const maxAttempts = 50; // Sicherheitslimit gegen Endlosschleifen
+			do {
+				console.debug('Durchlauf "' + String(attempts) + '" - newUserMenu:');
+				console.debug(JSON.stringify(newUserMenu));
+				if ('clearCache' in newUserMenu) {
+					if (newUserMenu.clearCache == 'all') {
+						userCacheComplete = emtyUserCache;
+						userCacheActual = {};
+					} else if (newUserMenu.clearCache == 'namespace') {
+						await this.sendTextToUser(user, 'ClearCache: Namespace is not programmed yet');
+					} else {
+						await this.sendTextToUser(
+							user,
+							'ClearCache: Option:"' + newUserCache + '" ist nicht definiert',
+						);
+					}
+				}
+				if ('setCache' in newUserMenu) {
+					const entries = Array.isArray(newUserMenu.setCache) ? newUserMenu.setCache : [newUserMenu.setCache];
+					for (const entry of entries) {
+						if (!entry) continue;
+						//		console.error('setCache - userCacheActual');
+						//		console.error(userCacheActual);
+						console.error('setCahce - entry');
+						console.error(entry);
+						if (typeof entry === 'string') {
+							userCacheActual[entry] = verifiedUserInput;
+							verifiedUserInput = null;
+							continue;
+						}
+						if (typeof entry !== 'object') {
+							continue;
+						}
+						const hasKey = typeof entry.key === 'string' && entry.key.startsWith('/');
+						const hasValue = 'value' in entry;
+						const slashKey = Object.keys(entry).find((k) => k.startsWith('/'));
+
+						if (hasKey && hasValue) {
+							userCacheActual[entry.key] = await this.dynamicTextToString(
+								user,
+								entry.value,
+								userCacheActual,
+							);
+						} else if (hasKey && verifiedUserInput !== null) {
+							userCacheActual[entry.key] = verifiedUserInput;
+							verifiedUserInput = null;
+						} else if (hasValue) {
+							userCacheActual[userMenuKey] = await this.dynamicTextToString(
+								user,
+								entry.value,
+								userCacheActual,
+							);
+						} else if (slashKey) {
+							userCacheActual[slashKey] = await this.dynamicTextToString(
+								user,
+								entry[slashKey],
+								userCacheActual,
+							);
+						} else if (entry?.getDataset !== undefined) {
+							const dictResult = await this.functions(
+								user,
+								'getDataset',
+								entry.getDataset,
+								userCacheActual,
+							);
+							//	console.log(
+							//		'setCache: dictResult: "' + JSON.stringify(dictResult) + '"; - UserCacheActual:',
+							//	);
+							//	console.log(userCacheActual);
+							if (!dictResult) {
+								await this.sendTextToUser(
+									user,
+									'SetCache: Fehler beim Abrufen von getDataset: "' + JSON.stringify(entry) + '"',
+								);
+								continue;
+							}
+							const namespace = 'namespace' in entry.getDataset ? entry.getDataset.namespace : '';
+							for (const entry in dictResult) {
+								userCacheActual[namespace + entry] = dictResult[entry];
+							}
+							//		console.log(
+							//			'setCache: dictResult after Namespace: "' +
+							//				JSON.stringify(dictResult) +
+							//				'"; - UserCacheActual:',
+							//		);
+							//		console.log(userCacheActual);
+						} else {
+							await this.sendTextToUser(
+								user,
+								'setCache: Kein "key", "value", "getDataset" oder "/.." gefunden: "' +
+									JSON.stringify(entry) +
+									'"',
+							);
+						}
+					}
+				}
+				if (verifiedUserInput !== null) {
+					//If setCache is not present in the button, but there is a input to cache
+					userCacheActual[userMenuKey] = verifiedUserInput;
+				}
+
+				if ('deleteCache' in newUserMenu) {
+					const deleteCaches = Array.isArray(newUserMenu.deleteCache)
+						? newUserMenu.deleteCache
+						: [newUserMenu.deleteCache];
+					for (const cache of deleteCaches) {
+						if (cache in userCacheActual) {
+							console.log('deleteCache: ' + JSON.stringify(cache));
+							if (DEBUG) {
+								await this.sendTextToUser(
+									user,
+									'deleteCache: "' + cache + '": "' + userCacheActual[cache] + '"',
+								);
+							}
+							delete userCacheActual[cache];
+						} else {
+							await this.sendTextToUser(
+								user,
+								'deleteCache: Cache Eintrag "' + cache + '" existiert nicht im userCache',
+							);
+						}
+					}
+				}
+
+				if ('execute' in newUserMenu) {
+					const resExecute = await this.functions(user, 'execute', newUserMenu.execute, userCacheActual);
+					if (resExecute === null) {
+						return;
+					}
+				}
+				if ('dialog' in newUserMenu) {
+					const dialog = newUserMenu.dialog;
+					if (!(dialog && typeof dialog === 'object' && 'target' in dialog)) {
+						await this.sendTextToUser(
+							user,
+							'Kein "target" im dialog. Button des Aufrufes: "' + JSON.stringify(newUserMenu) + '"',
+						);
+						return;
+					}
+
+					newUserMenuKey = dialog.target;
+					const cleanDialog = {};
+					const dialogCache = dialog?.parameters ? dialog.parameters : {};
+					for (const paramKey in dialogCache) {
+						dialogCache[paramKey] = await this.dynamicTextToString(
+							user,
+							dialogCache[paramKey],
+							userCacheActual,
+						);
+					}
+					cleanDialog.cache = dialogCache;
+					cleanDialog.target = newUserMenu.target;
+					//////////////					cleanDialog.target =
+					cleanDialog.namespace = dialog?.namespace ?? '';
+					userCacheComplete.dialogs.unshift(cleanDialog); //Insert the cleanDialog at the beginning of the dialogsArray
+					userCacheActual = dialogCache;
+				} else if ('target' in newUserMenu) {
+					newUserMenuKey = newUserMenu.target;
+				} else if (Array.isArray(userCacheComplete?.dialogs) && userCacheComplete.dialogs.length > 0) {
+					const dialog = userCacheComplete.dialogs.shift(); //get the first item of the dialogs Array
+					newUserMenuKey = dialog.target;
+
+					const newUserCacheActual = userCacheComplete.dialogs[0]
+						? userCacheComplete.dialogs[0]?.cache
+						: userCacheComplete.cache;
+					//		await this.sendTextToUser(user, 'userCacheActual: "' + JSON.stringify(userCacheActual) + '"');
+					for (const [key, value] of Object.entries(userCacheActual)) {
+						newUserCacheActual[(dialog?.namespace ?? '') + key] = value;
+					}
+					//		await this.sendTextToUser(user, 'newUserCacheActual: "' + JSON.stringify(newUserCacheActual) + '"');
+
+					userCacheActual = newUserCacheActual;
+
+					//			await this.sendTextToUser(user, 'userCacheActual: "' + JSON.stringify(userCacheActual));
+				} else {
+					await this.sendTextToUser(
+						user,
+						'Fehlender Key in Button:' +
+							JSON.stringify(newUserMenu) +
+							'" - Gültige Werte: "dialog", "target" oder Wert aus dem user Cache "dialogs"',
+					);
+				}
+
+				//		this.log.warn('newUserMenu: ' + newUserMenuKey + ':' + JSON.stringify(newUserMenu));
+				newUserMenu = await this.getMenu(user, newUserMenuKey);
+
+				attempts++;
+				if (attempts > maxAttempts) {
+					await this.sendTextToUser(user, 'dialog: Maximales Schleifenlimit erreicht.');
+					break;
+				}
+			} while (newUserMenu && typeof newUserMenu === 'object' && 'dialog' in newUserMenu);
+		}
 		//Find the new Menu
 
-		newUserMenu = await this.getMenu(user, newUserMenuKey);
-		//		this.log.warn('newUserMenu: ' + newUserMenuKey + ':' + JSON.stringify(newUserMenu));
-
-		let attempts = 0;
-		const maxAttempts = 50; // Sicherheitslimit gegen Endlosschleifen
-
-		while (newUserMenu && typeof newUserMenu === 'object' && 'dialog' in newUserMenu) {
-			attempts++;
-			if (attempts > maxAttempts) {
-				await this.sendTextToUser(user, 'dialog: Maximales Schleifenlimit erreicht.');
-				break;
-			}
-
+		/*
 			if ('target' in newUserMenu) {
 				userCacheComplete.dialogs.push(newUserMenu.target);
 				await this.sendTextToUser(user, 'WAS IST DA LOS? : "' + JSON.stringify(userCache) + '"');
 			} else {
-				await this.sendTextToUser('Dialog: "' + newUserMenuKey + '" - kein "target" definiert');
+				await this.sendTextToUser(user, 'Dialog: "' + newUserMenuKey + '" - kein "target" definiert');
 				newUserMenuKey = MENU._;
 			}
 			if ('title' in newUserMenu) {
 				text.push(await this.dynamicTextToString(user, newUserMenu.title, userCacheActual));
 			}
-
-			newUserMenuKey = newUserMenu.dialog.target;
-			//	this.log.warn('newUserMenuKey: ' + newUserMenuKey);
-			newUserMenu = await this.getMenu(user, newUserMenuKey);
-			//	this.log.warn('newUserMenu: ' + JSON.stringify(newUserMenu));
-		}
+			*/
 
 		if (!newUserMenu || (Array.isArray(newUserMenu) && newUserMenu.length === 0)) {
 			await this.sendTextToUser(user, '"newUserMenu" konnte nicht gefunden werden');
@@ -630,12 +682,14 @@ class SqlTelegramFarm extends utils.Adapter {
 			}
 		}
 		//Handle the new user Menu
-		await this.sendTextToUser(user, 'Handle new user menu: "' + JSON.stringify(newUserMenu));
-		await this.sendTextToUser(user, 'userCacheActual: "' + JSON.stringify(userCacheActual) + '"');
+		console.debug('Handle new user menu:');
+		console.debug(newUserMenu);
+		console.debug('userCacheActual:');
+		console.debug(userCacheActual);
 
-		if ('clear-cache' in newUserMenu) {
-			userCacheActual = {};
-		}
+		//		if ('clear-cache' in newUserMenu) {
+		//			userCacheActual = {};
+		//		}
 
 		//show the new user Menu
 		if ('buttons' in newUserMenu) {
@@ -682,11 +736,15 @@ class SqlTelegramFarm extends utils.Adapter {
 		await this.setState('users.' + user + '.menu', { val: newUserMenuKey, ack: true });
 		//console.warn(userCache);
 		//console.warn(JSON.stringify(userCache));
+		console.log('Cache rückspeichern: userCacheActual:');
+		console.log(userCacheActual);
+		console.log('Cache rückspeichern userCacheComplete:');
+		console.log(userCacheComplete);
 		if (Array.isArray(userCacheComplete?.dialogs) && userCacheComplete?.dialogs.length > 0) {
 			userCacheComplete.dialogs[0].cache = structuredClone(userCacheActual);
 		} else {
 			for (const [key, value] of Object.entries(userCacheActual)) {
-				userCacheComplete.cache[userDialogPropsActaul?.namespace ?? '' + key] = value;
+				userCacheComplete.cache[/*(userDialogPropsActual?.namespace ?? '') + */ key] = value;
 			}
 		}
 		await this.setState('users.' + user + '.cache', { val: JSON.stringify(userCacheComplete), ack: true });
@@ -694,6 +752,24 @@ class SqlTelegramFarm extends utils.Adapter {
 		//#region notused
 	}
 
+	async loadDynamicMenu(fallbackMenu = MENU_DYNAMIC_DEFAULT) {
+		try {
+			const rawData = await fs.promises.readFile('./lib/menuDynamic.json', 'utf-8');
+			const parsedData = JSON.parse(rawData);
+
+			if (validate(parsedData)) {
+				this.log.info('Menü-Struktur ist gültig und wurde übernommen!');
+				return parsedData;
+			} else {
+				this.log.error(`Validierungsfehler (bisheriges Menü bleibt aktiv): ${JSON.stringify(validate.errors)}`);
+			}
+		} catch (err) {
+			this.log.error(
+				`Fehler beim Laden/Parsen von menuDynamic.json (bisheriges Menü bleibt aktiv): ${err.message}`,
+			);
+		}
+		return fallbackMenu;
+	}
 	async onMessage(obj) {
 		// Prüfen, ob ein gültiges Nachrichten-Objekt mit Befehl vorliegt
 		if (typeof obj === 'object' && obj.message) {
@@ -766,8 +842,8 @@ class SqlTelegramFarm extends utils.Adapter {
 
 	//#endregion
 	async getMenu(user, target) {
-		if (target in MENU_DYNAMIC) {
-			return MENU_DYNAMIC[target];
+		if (Object.hasOwn(MENU_DYNAMIC, target)) {
+			return structuredClone(MENU_DYNAMIC[target]);
 		} else {
 			this.log.error('getMenu: target "' + JSON.stringify(target) + '" not found in MENU_DYNAMIC');
 			console.trace('Aufruf von meineFunktion');
@@ -775,7 +851,7 @@ class SqlTelegramFarm extends utils.Adapter {
 				user,
 				'getMenu: target "' + JSON.stringify(target) + '" not found in MENU_DYNAMIC',
 			);
-			return null;
+			return MENU_DYNAMIC_DEFAULT;
 		}
 	}
 
@@ -819,7 +895,7 @@ class SqlTelegramFarm extends utils.Adapter {
 	}
 
 	async functions(user, type, func, cache) {
-		await this.sendTextToUser(user, 'functions - ' + type + ': "' + JSON.stringify(func) + '"');
+		//	await this.sendTextToUser(user, 'functions - ' + type + ': "' + JSON.stringify(func) + '"');
 		if (!func) {
 			await this.sentTextToUser(user, 'functions - ' + type + ': Kein Wert angegeben. Es muss ein Objekt sein.');
 			return null;
@@ -836,11 +912,15 @@ class SqlTelegramFarm extends utils.Adapter {
 			);
 			return null;
 		} else if (typeof func === 'object') {
-			const newCache = await this.generateCache(user, cache, func);
-
+			const parameters = func?.parameters ? func.parameters : {};
+			//		console.log('functions: parameters' + JSON.stringify(parameters));
+			for (const paramKey in parameters) {
+				func.parameters[paramKey] = await this.dynamicTextToString(user, parameters[paramKey], cache);
+			}
+			//		console.log('functions: func.parameters' + JSON.stringify(func.parameters));
 			if (type === 'execute') {
 				if ('sql' in func) {
-					if (await this.sql.execute(user, func.sql, newCache)) {
+					if (await this.sql.execute(user, func.sql, await this.getCacheSliceWithParams(user, cache, func))) {
 						return true;
 					}
 				} else {
@@ -853,7 +933,7 @@ class SqlTelegramFarm extends utils.Adapter {
 				}
 			} else if (type === 'getList') {
 				if ('sql' in func) {
-					const resultList = await this.sql.getList(user, func.sql, newCache);
+					const resultList = await this.sql.getList(user, func.sql, func.parameters);
 					if (resultList) {
 						return resultList;
 					}
@@ -867,9 +947,9 @@ class SqlTelegramFarm extends utils.Adapter {
 				}
 			} else if (type === 'getDataset') {
 				if ('sql' in func) {
-					const resultList = await this.sql.getDataset(user, func.sql, newCache);
-					if (resultList) {
-						return resultList;
+					const resultDictionary = await this.sql.getDataset(user, func.sql, func.parameters);
+					if (resultDictionary) {
+						return resultDictionary;
 					}
 				} else {
 					await this.sendTextToUser(
@@ -898,9 +978,9 @@ class SqlTelegramFarm extends utils.Adapter {
 		const name = match ? match[1] : func;
 		const argsString = match ? match[2].trim() : '';
 		const params = argsString === '' ? [] : argsString.split(',').map((p) => p.trim());
-		await this.sendTextToUser(user, 'getString - func: "' + JSON.stringify(func) + '"');
-		await this.sendTextToUser(user, 'getString - params: "' + JSON.stringify(params) + '"');
-		await this.sendTextToUser(user, 'getString - cache: "' + JSON.stringify(cache) + '"');
+		//		await this.sendTextToUser(user, 'getString - func: "' + JSON.stringify(func) + '"');
+		//		await this.sendTextToUser(user, 'getString - params: "' + JSON.stringify(params) + '"');
+		//		await this.sendTextToUser(user, 'getString - cache: "' + JSON.stringify(cache) + '"');
 
 		let returnString = '';
 		switch (name) {
@@ -945,7 +1025,7 @@ class SqlTelegramFarm extends utils.Adapter {
 		return arrValues;
 	}
 
-	async generateCache(user, cache, func) {
+	async getCacheSliceWithParams(user, cache, func) {
 		const returnCache = {};
 		if (!func) {
 			return {};
@@ -1238,7 +1318,7 @@ function generateKeyboard(arrValues, columns, menu) {
 	let arrTemp = [];
 	let valuesCount = 0;
 	const arrValuesLength = arrValues ? arrValues.length : 0;
-	console.error('arrValuesLength' + arrValuesLength);
+	//	console.error('arrValuesLength' + arrValuesLength);
 	if (!columns) {
 		columns = 1;
 	}

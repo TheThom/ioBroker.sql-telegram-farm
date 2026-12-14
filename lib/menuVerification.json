@@ -1,0 +1,198 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"type": "object",
+	"additionalProperties": false,
+	"patternProperties": {
+		"^/": {
+			"type": "object",
+			"required": ["buttons"],
+			"additionalProperties": false,
+			"properties": {
+				"title": {
+					"type": ["string", "array"]
+				},
+				"clearCache": {
+					"type": "string"
+				},
+				"buttons": {
+					"type": "array",
+					"items": {
+						"oneOf": [
+							{
+								"$ref": "#/$defs/buttonObject"
+							},
+							{
+								"type": "array",
+								"items": {
+									"$ref": "#/$defs/buttonObject"
+								}
+							}
+						]
+					}
+				}
+			}
+		}
+	},
+	"$defs": {
+		"dynamicTextItem": {
+			"oneOf": [
+				{
+					"type": "string"
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"cache": {
+							"type": "string"
+						},
+						"string": {
+							"type": "string"
+						},
+						"function": {
+							"type": "string"
+						}
+					},
+					"minProperties": 1
+				},
+				{
+					"type": "array",
+					"items": { "$ref": "#/$defs/dynamicTextItem/oneOf/1" }
+				}
+			]
+		},
+		"sqlAction": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"sql": {
+					"type": "string"
+				},
+				"parameters": {
+					"type": "object",
+					"additionalProperties": {
+						"$ref": "#/$defs/dynamicTextItem"
+					}
+				},
+				"namespace": {
+					"type": "string"
+				}
+			}
+		},
+		"setCacheItem": {
+			"oneOf": [
+				{
+					"type": "string"
+				},
+				{
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"key": {
+							"type": "string"
+						},
+						"value": {
+							"$ref": "#/$defs/dynamicTextItem"
+						},
+						"getDataset": {
+							"$ref": "#/$defs/sqlAction"
+						}
+					},
+					"patternProperties": {
+						"^/": {
+							"$ref": "#/$defs/dynamicTextItem"
+						}
+					}
+				}
+			]
+		},
+		"buttonObject": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"target": {
+					"$ref": "#/$defs/dynamicTextItem"
+				},
+				"text": {
+					"$ref": "#/$defs/dynamicTextItem"
+				},
+				"columns": {
+					"type": "number"
+				},
+				"validate": {
+					"type": "string"
+				},
+				"clearCache": {
+					"type": "string"
+				},
+				"deleteCache": {
+					"oneOf": [
+						{
+							"type": "string"
+						},
+						{
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						}
+					]
+				},
+				"execute": {
+					"$ref": "#/$defs/sqlAction"
+				},
+				"getList": {
+					"$ref": "#/$defs/sqlAction"
+				},
+				"dialog": {
+					"type": "object",
+					"required": ["target"],
+					"additionalProperties": false,
+					"properties": {
+						"target": {
+							"type": "string"
+						},
+						"namespace": {
+							"type": "string"
+						}
+					}
+				},
+				"generate": {
+					"type": "object",
+					"required": ["start", "end", "step"],
+					"additionalProperties": false,
+					"properties": {
+						"start": {
+							"type": "number"
+						},
+						"end": {
+							"type": "number"
+						},
+						"step": {
+							"type": "number"
+						},
+						"pre": {
+							"$ref": "#/$defs/dynamicTextItem"
+						},
+						"post": {
+							"$ref": "#/$defs/dynamicTextItem"
+						}
+					}
+				},
+				"setCache": {
+					"oneOf": [
+						{
+							"$ref": "#/$defs/setCacheItem"
+						},
+						{
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/setCacheItem"
+							}
+						}
+					]
+				}
+			}
+		}
+	}
+}
